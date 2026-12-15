@@ -24,7 +24,7 @@
 #include "../common/mtk-sp-spk-amp.h"
 
 // O6 code for HQFEAT-103936 by wangjiaxiang5 at 2025/06/27 start
-#include "../../../../drivers/misc/hq_typec/tcpc/inc/tcpci_core.h"
+#include "../../../../drivers/misc/mediatek/typec/tcpc/inc/tcpci_core.h"
 #if IS_ENABLED(CONFIG_MIEV)
 #include <miev/mievent.h>
 #include <linux/timer.h>

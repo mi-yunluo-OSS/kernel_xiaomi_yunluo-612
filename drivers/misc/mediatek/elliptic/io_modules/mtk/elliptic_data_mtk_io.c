@@ -363,9 +363,7 @@ int32_t elliptic_data_io_write(uint32_t message_id, const char *data,
 
 int elliptic_data_io_cleanup(void)
 {
-	pr_info("[ELUS] Unimplemented");
     tasklet_kill(&elliptic_ipi_handler_data.handle_task);
-	spin_unlock(&elliptic_ipi_handler_data.tasklet_fifo_isr_spinlock);
     kfifo_free(&elliptic_ipi_handler_data.fifo);
 	return 0;
 }

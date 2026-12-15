@@ -21,6 +21,8 @@
 
 int mtk_scp_ultra_reserved_dram_init(void)
 {
+	/* shortcut: yunluo has no SCP ultrasound proximity sensor and ULTRA_MEM_ID VA is unmapped, restore only if SCP reserved mem table is aligned */
+	return -ENODEV;
 #if IS_ENABLED(CONFIG_MTK_TINYSYS_SCP_SUPPORT)
 	struct mtk_base_scp_ultra *scp_ultra = get_scp_ultra_base();
 	struct audio_ultra_dram *ultra_resv_mem = &scp_ultra->ultra_reserve_dram;

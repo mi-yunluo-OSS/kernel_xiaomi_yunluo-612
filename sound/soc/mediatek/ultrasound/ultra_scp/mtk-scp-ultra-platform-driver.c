@@ -873,7 +873,7 @@ static int mtk_scp_ultra_pcm_new(struct snd_soc_component *component)
 	ret = mtk_scp_ultra_reserved_dram_init();
 	if (ret < 0) {
 		pr_info("%s(), reserved dram init fail, ignore\n", __func__);
-		return ret;
+		return 0;
 	}
 	ultra_ipi_register(ultra_ipi_rx_internal, ultra_ipi_rceive_ack);
 #ifdef ULTRA_PCM_DUMP

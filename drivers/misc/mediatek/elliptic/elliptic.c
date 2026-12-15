@@ -218,7 +218,6 @@ int elliptic_data_initialize(struct elliptic_data
 
 int elliptic_data_cleanup(struct elliptic_data *elliptic_data)
 {
-	spin_unlock(&elliptic_data->fifo_isr_spinlock);
 	kfifo_free(&elliptic_data->fifo_isr);
 	return 0;
 }
@@ -745,27 +744,33 @@ static int __init elliptic_driver_init(void)
 
 
 	for (i = 0; i < ELLIPTIC_NUM_DEVICES; ++i) {
-		if (elliptic_device_initialize(&elliptic_devices[i], i,
-			elliptic_class)) {
-			devices_to_destroy = i;
+		err = elliptic_device_initialize(&elliptic_devices[i], i,
+			elliptic_class);
+		if (err)
 			goto fail;
-		}
 
-		if (elliptic_data_initialize(&elliptic_devices[i].el_data,
-			ELLIPTIC_DATA_FIFO_SIZE, ELLIPTIC_WAKEUP_TIMEOUT, i)) {
+		err = elliptic_data_initialize(&elliptic_devices[i].el_data,
+			ELLIPTIC_DATA_FIFO_SIZE, ELLIPTIC_WAKEUP_TIMEOUT, i);
+		if (err) {
+			elliptic_device_cleanup(&elliptic_devices[i], i,
+				elliptic_class);
 			goto fail;
 		}
+		/* count only fully set-up devices so fail: tears down every live cdev */
+		devices_to_destroy = i + 1;
 	}
 #if IS_ENABLED(CONFIG_MTK_ULTRASND_PROXIMITY)
 	pr_debug("[ELUS] io initialize\n");
-	if (elliptic_data_io_initialize())
+	err = elliptic_data_io_initialize();
+	if (err)
 		goto fail;
 #endif
 	wake_source = wakeup_source_register(NULL, "elliptic_wake_source");
 
 	if (!wake_source){
 		pr_err("[ELUS] failed to register wake source\n");
-		return -ENOMEM;
+		err = -ENOMEM;
+		goto fail;
 	}
 
 #ifdef ELLIPTIC_LOAD_CALIBRATION_DATA_FROM_FILESYSTEM
@@ -780,8 +785,9 @@ static int __init elliptic_driver_init(void)
 	return 0;
 
 fail:
+	elliptic_cleanup_sysfs();
 	elliptic_driver_cleanup(devices_to_destroy);
-	return err;
+	return err ? err : -ENODEV;
 }
 
 static void elliptic_driver_exit(void)
