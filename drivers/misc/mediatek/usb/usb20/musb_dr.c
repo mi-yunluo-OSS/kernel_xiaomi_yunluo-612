@@ -47,6 +47,8 @@ static char *mailbox_state_string(enum mt_usb_vbus_id_state state)
 	}
 }
 
+static bool vbus_enabled;
+
 int mt_usb_set_vbus(struct otg_switch_mtk *otg_sx, int is_on)
 {
 	struct mt_usb_glue *glue =
@@ -61,14 +63,20 @@ int mt_usb_set_vbus(struct otg_switch_mtk *otg_sx, int is_on)
 
 	dev_dbg(musb->controller, "%s: turn %s\n", __func__, is_on ? "on" : "off");
 
+	/* yunluo: VBUS_OFF runs at boot before any enable; keep enable/disable balanced.
+	 * shortcut: single static flag, fine while the SoC has one MUSB controller. */
 	if (is_on) {
+		if (vbus_enabled)
+			return 0;
 		ret = regulator_enable(vbus);
 		if (ret) {
 			dev_info(musb->controller, "vbus regulator enable failed\n");
 			return ret;
 		}
-	} else {
+		vbus_enabled = true;
+	} else if (vbus_enabled) {
 		regulator_disable(vbus);
+		vbus_enabled = false;
 	}
 
 	return 0;

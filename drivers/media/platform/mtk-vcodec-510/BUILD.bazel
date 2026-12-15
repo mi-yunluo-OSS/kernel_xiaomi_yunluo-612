@@ -1,0 +1,100 @@
+# yunluo: stock 5.10 vcodec driver (v1 platform), paired with mtk-vcu-510 for the stock v3avpud
+load("//build/bazel_mgk_rules:mgk_ddk_ko.bzl", "define_mgk_ddk_ko")
+load("@mgk_info//:kernel_version.bzl", "kernel_version",)
+load("//build/kernel/kleaf:kernel.bzl", "ddk_headers")
+
+package(default_visibility = ["//visibility:public"])
+
+filegroup(name = "srcs", srcs = glob(["**/*.c", "**/*.h"]))
+
+ddk_headers(
+    name = "headers",
+    hdrs = glob(["*.h"]),
+    includes = ["."],
+)
+
+VCODEC_DEFINES = [
+    "CONFIG_VIDEO_MEDIATEK_VCU=1",
+    "CONFIG_MTK_IOMMU=1",  # yunluo: 6.12 calls it DEVICE_MODULES_MTK_IOMMU
+    "CONFIG_VIDEO_MEDIATEK_VCODEC_V1=1",
+]
+
+VCODEC_HEADER_DEPS = [
+    ":headers",
+    "//kernel_device_modules-{}/drivers/media/platform/mtk-vcu-510:headers".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/iommu:iommu_misc_headers".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/mtk-interconnect:mtk_interconnect".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/slbc:headers".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/vcp/include:vcp_public_headers".format(kernel_version),
+]
+
+VCODEC_KO_DEPS = [
+    ":mtk-vcodec-common-510",
+    "//kernel_device_modules-{}/drivers/dma-buf/heaps:mtk_sec_heap".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/dma-buf/heaps:system_heap".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/memory:mtk-smi".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/iommu:iommu_debug".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/iommu:iommu_gz".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/mtk-interconnect:mtk-icc-core".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/slbc:mtk_slbc".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/smi:mtk-smi-dbg".format(kernel_version),
+    "//kernel_device_modules-{}/drivers/misc/mediatek/aee/aed:aee_aed".format(kernel_version),
+]
+
+VCODEC_COPTS = [
+    # shortcut: stock 5.10 code has benign printk format/unused-var warnings, fix properly if this port is kept long-term
+    "-Wno-format",
+    "-Wno-unused-variable",
+    "-I$(srctree)/arch/arm",
+    "-I$(DEVICE_MODULES_PATH)/include/linux/soc/mediatek",
+    "-I$(DEVICE_MODULES_PATH)/include/soc/mediatek",
+    "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat",
+    "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/iommu",
+    "-I$(DEVICE_MODULES_PATH)/drivers/dma-buf/heaps",
+]
+
+define_mgk_ddk_ko(
+    name = "mtk-vcodec-common-510",
+    srcs = ["mtk_vcodec_intr.c", "mtk_vcodec_util.c"] + glob(["*.h"]),
+    includes = ["."],
+    local_defines = VCODEC_DEFINES,
+    header_deps = [
+        "//kernel_device_modules-{}/drivers/media/platform/mtk-vcu-510:headers".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/slbc:headers".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/mtk-interconnect:mtk_interconnect".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/vcp/include:vcp_public_headers".format(kernel_version),
+    ],
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/dma-buf/heaps:system_heap".format(kernel_version),
+    ],
+    copts = VCODEC_COPTS,
+)
+
+define_mgk_ddk_ko(
+    name = "mtk-vcodec-dec-510",
+    srcs = [
+        "mtk_vcodec_dec_drv.c", "mtk_vcodec_dec.c", "mtk_vcodec_dec_pm.c", "vdec_drv_if.c",
+        "vdec/vdec_common_if.c", "vdec/vdec_vcu_if.c",
+        "v1/mtk_vcodec_dec_pm_plat.c", "v1/vcodec_dvfs.c",
+    ] + glob(["*.h"]),
+    includes = ["."],
+    local_defines = VCODEC_DEFINES,
+    header_deps = VCODEC_HEADER_DEPS,
+    ko_deps = VCODEC_KO_DEPS,
+    copts = VCODEC_COPTS,
+)
+
+define_mgk_ddk_ko(
+    name = "mtk-vcodec-enc-510",
+    srcs = [
+        "mtk_vcodec_enc_drv.c", "mtk_vcodec_enc.c", "mtk_vcodec_enc_pm.c", "venc_drv_if.c",
+        "venc/venc_common_if.c", "venc/venc_vcu_if.c",
+        "v1/mtk_vcodec_enc_pm_plat.c", "v1/vcodec_dvfs.c",
+    ] + glob(["*.h"]),
+    includes = ["."],
+    local_defines = VCODEC_DEFINES,
+    header_deps = VCODEC_HEADER_DEPS,
+    ko_deps = VCODEC_KO_DEPS,
+    # shortcut: stock enc start_streaming/device_run use ~2.4KB stack (as on 5.10); shrink if it ever overflows
+    copts = VCODEC_COPTS + ["-Wframe-larger-than=3072"],
+)

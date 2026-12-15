@@ -1338,7 +1338,8 @@ static int of_update_lvts_data(struct lvts_data *lvts_data,
 	int irq;
 
 	if (!lvts_data->clock_gate_no_need) {
-		lvts_data->clk = devm_clk_get(dev, "lvts_clk");
+		/* yunluo: hold the clock, otherwise 6.12 gates ifrao_therm as unused and the sensors freeze */
+		lvts_data->clk = devm_clk_get_enabled(dev, "lvts_clk");
 		if (IS_ERR(lvts_data->clk))
 			return PTR_ERR(lvts_data->clk);
 

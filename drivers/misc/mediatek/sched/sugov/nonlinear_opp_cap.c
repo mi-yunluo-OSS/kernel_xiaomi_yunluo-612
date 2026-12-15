@@ -2788,8 +2788,10 @@ int init_opp_cap_info(struct proc_dir_entry *dir)
 
 
 	ret = init_dpt_io();
-	if (ret)
+	if (ret) {
 		pr_info("init_dpt_io fail, return=%d\n", ret);
+		ret = 0; /* optional: chips without dpt-info (mt6789) must not fail init */
+	}
 
 	init_dpt_rq();
 

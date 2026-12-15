@@ -14,6 +14,7 @@
 #include <linux/usb/typec_dp.h>
 
 #include "inc/tcpci_typec.h"
+#include "charger_class.h"
 
 #define RT_PD_MANAGER_VERSION	"1.0.11"
 
@@ -77,11 +78,17 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 				    __func__, noti->vbus_state.mv,
 				    noti->vbus_state.ma, noti->vbus_state.type);
 		break;
-	case TCP_NOTIFY_SOURCE_VBUS:
+	case TCP_NOTIFY_SOURCE_VBUS: {
+		/* yunluo: bq2589x OTG boost is only reachable via the charger class (stock does this in hq rt_pd_manager) */
+		struct charger_device *chg = get_charger_by_name("primary_chg");
+
 		dev_info(rpmd->dev, "%s source vbus %dmV %dmA type(0x%02X)\n",
 				    __func__, noti->vbus_state.mv,
 				    noti->vbus_state.ma, noti->vbus_state.type);
+		if (!chg || charger_dev_enable_otg(chg, noti->vbus_state.mv > 0))
+			dev_info(rpmd->dev, "%s set otg fail\n", __func__);
 		break;
+	}
 	case TCP_NOTIFY_TYPEC_STATE:
 		old_state = noti->typec_state.old_state;
 		new_state = noti->typec_state.new_state;

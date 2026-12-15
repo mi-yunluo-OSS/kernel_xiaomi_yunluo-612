@@ -1,0 +1,46 @@
+# yunluo: stock 5.10 VCU driver, matches the stock v3avpud (fw 0.2.14) IPI ABI
+load("//build/bazel_mgk_rules:mgk_ddk_ko.bzl", "define_mgk_ddk_ko")
+load("@mgk_info//:kernel_version.bzl", "kernel_version",)
+load("//build/kernel/kleaf:kernel.bzl", "ddk_headers")
+
+package(default_visibility = ["//visibility:public"])
+
+filegroup(name = "srcs", srcs = glob(["**/*.c", "**/*.h"]))
+
+ddk_headers(
+    name = "headers",
+    hdrs = ["mtk_vcu.h", "mtk_vcu_controls_510.h", "mtk_vcodec_mem.h"],
+    includes = ["."],
+)
+
+define_mgk_ddk_ko(
+    name = "mtk-vcu-510",
+    srcs = ["mtk_vcu.c", "mtk_vcodec_mem.c", "mtk_vcodec_mem.h", "mtk_vcu.h", "mtk_vcu_controls_510.h"],
+    includes = ["."],
+    # yunluo: 5.10 code tests CONFIG_MTK_IOMMU; 6.12 names it DEVICE_MODULES_MTK_IOMMU
+    local_defines = ["CONFIG_VIDEO_MEDIATEK_VCU=1", "CONFIG_MTK_IOMMU=1"],
+    header_deps = [
+        "//kernel_device_modules-{}/drivers/media/platform/mtk-vcodec-510:headers".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/iommu:iommu_misc_headers".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/vcp/include:vcp_public_headers".format(kernel_version),
+    ],
+    ko_deps = [
+        "//kernel_device_modules-{}/drivers/media/platform/mtk-vcodec-510:mtk-vcodec-common-510".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/dma-buf/heaps:mtk_sec_heap".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/dma-buf/heaps:system_heap".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/iommu:iommu_gz".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/iommu:iommu_debug".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/aee/aed:aee_aed".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/cmdq/mailbox:mtk-cmdq-drv-ext".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/cmdq/mailbox:cmdq-sec-drv".format(kernel_version),
+    ],
+    copts = [
+        "-Wno-format",  # shortcut: benign 5.10 printk formats
+        "-I$(srctree)/arch/arm",
+        "-I$(DEVICE_MODULES_PATH)/include/linux/soc/mediatek",
+        "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat",
+        "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/cmdq/mailbox",
+        "-I$(DEVICE_MODULES_PATH)/drivers/dma-buf/heaps",
+        "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/iommu",
+    ],
+)

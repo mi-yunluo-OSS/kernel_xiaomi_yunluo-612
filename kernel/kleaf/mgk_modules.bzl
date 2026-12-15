@@ -33,13 +33,11 @@ mgk_module_ext_outs = [
 ]
 
 mgk_module_eng_outs = mgk_module_ext_outs + [
-    "fs/pstore/pstore_blk.ko",
-    "fs/pstore/pstore_zone.ko",
+    # pstore_blk/pstore_zone are in the GKI list since android16-6.12-2026-12
 ]
 
 mgk_module_userdebug_outs = mgk_module_ext_outs + [
-    "fs/pstore/pstore_blk.ko",
-    "fs/pstore/pstore_zone.ko",
+    # pstore_blk/pstore_zone are in the GKI list since android16-6.12-2026-12
 ]
 
 mgk_module_user_outs = mgk_module_ext_outs + [

@@ -1,0 +1,48 @@
+load("//build/bazel_mgk_rules:mgk_ddk_ko.bzl", "define_mgk_ddk_ko")
+load("//build/kernel/kleaf:kernel.bzl", "ddk_headers")
+
+# Stock yunluo (5.10) SIA81xx driver: matches the device's v1.0.2 sipa.bin/sipa_w.bin
+package(
+    default_visibility = [
+        "//visibility:public",
+    ],
+)
+
+ddk_headers(
+    name = "ddk_public_headers",
+    includes = ["."],
+    hdrs = glob(["**/*.h"]),
+)
+
+filegroup(
+    name = "ddk_kconfigs",
+    srcs = glob(["**/Kconfig"]),
+)
+
+filegroup(
+    name = "srcs",
+    srcs = glob([
+        "**/Makefile",
+        "**/*.c",
+        "**/*.h",
+    ]),
+)
+
+define_mgk_ddk_ko(
+    name = "snd-soc-sipa",
+    srcs = [
+        "sipa.c",
+        "sipa_regmap.c",
+        "sipa_aux_dev_if.c",
+        "sipa_set_vdd.c",
+        "sia91xx_common.c",
+        "sipa_parameter.c",
+        "sipa_tuning_cmd.c",
+        "sipa_cal_spk.c",
+        "sipa_timer_task.c",
+        "sipa_tuning_if_dev.c",
+    ],
+    hdrs = glob(["**/*.h"]),
+    includes = ["."],
+    local_defines = ["SIPA_COMPILE_TO_MODULE"],
+)

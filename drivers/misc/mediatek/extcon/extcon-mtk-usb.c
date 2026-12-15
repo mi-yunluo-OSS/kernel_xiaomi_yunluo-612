@@ -179,7 +179,10 @@ static int mtk_usb_extcon_psy_init(struct mtk_extcon_info *extcon)
 		goto fail;
 	}
 
-	extcon->usb_psy = devm_power_supply_get_by_phandle(dev, "usb");
+	/* yunluo: stock 5.10 (and our dtbo) use "charger" = <&bq2589x> */
+	extcon->usb_psy = devm_power_supply_get_by_phandle(dev, "charger");
+	if (IS_ERR_OR_NULL(extcon->usb_psy))
+		extcon->usb_psy = devm_power_supply_get_by_phandle(dev, "usb");
 	if (IS_ERR_OR_NULL(extcon->usb_psy)) {
 		/* try to get by name */
 		extcon->usb_psy = power_supply_get_by_name("usb");
@@ -197,6 +200,8 @@ static int mtk_usb_extcon_psy_init(struct mtk_extcon_info *extcon)
 	ret = power_supply_reg_notifier(&extcon->psy_nb);
 	if (ret)
 		dev_err(dev, "fail to register notifer\n");
+	else	/* yunluo: pick up a cable that was already attached */
+		queue_delayed_work(system_power_efficient_wq, &extcon->wq_psy, 0);
 fail:
 	return ret;
 }
@@ -493,6 +498,25 @@ static int mtk_usb_extcon_tcpc_init(struct mtk_extcon_info *extcon)
 	}
 
 	extcon->tcpc_dev = tcpc_dev;
+
+	/*
+	 * yunluo: a cable attached before we registered never gets an attach
+	 * notification, leaving musb role NONE (USB dead once forced mode ends).
+	 */
+	switch (tcpm_inquire_typec_attach_state(tcpc_dev)) {
+	case TYPEC_ATTACHED_SRC:
+		mtk_usb_extcon_set_role(extcon, USB_ROLE_HOST);
+		break;
+	case TYPEC_ATTACHED_SNK:
+	case TYPEC_ATTACHED_NORP_SRC:
+	case TYPEC_ATTACHED_CUSTOM_SRC:
+	case TYPEC_ATTACHED_DBGACC_SNK:
+		if (!extcon->bypss_typec_sink)
+			mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
+		break;
+	default:
+		break;
+	}
 
 	return 0;
 }

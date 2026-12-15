@@ -84,8 +84,6 @@ static int timesync_comm_with_nolock(void)
 	struct sensor_comm_ctrl *ctrl = NULL;
 	struct sensor_comm_timesync *time = NULL;
 	int64_t now_time = 0, arch_counter = 0, schedclock = 0;
-	struct timespec64 real_time = { 0 };
-	struct rtc_time android_time;
 
 	if (READ_ONCE(timesync_suspend_flag))
 		return 0;
@@ -102,23 +100,11 @@ static int timesync_comm_with_nolock(void)
 	now_time = ktime_get_boottime_ns();
 	arch_counter = __arch_counter_get_cntvct();
 	schedclock = sched_clock();
-	ktime_get_real_ts64(&real_time);
 	local_irq_restore(flags);
 
 	time->host_timestamp = now_time;
 	time->host_archcounter = arch_counter;
-	time->sched_clock = schedclock;
-	real_time.tv_sec -= (uint64_t)sys_tz.tz_minuteswest * 60;
-	rtc_time64_to_tm(real_time.tv_sec, &android_time);
-	time->usecond = real_time.tv_nsec / 1000;
-	time->second = android_time.tm_sec;
-	time->minute = android_time.tm_min;
-	time->hour = android_time.tm_hour;
-	time->day = android_time.tm_mday;
-	time->month = android_time.tm_mon + 1;
-	pr_info("boot %lld sched %lld android %02d-%02d %02d:%02d:%02d.%06d\n",
-		now_time, schedclock, time->month, time->day, time->hour,
-		time->minute, time->second, time->usecond);
+	pr_info("host boottime %lld sched %lld\n", now_time, schedclock);
 	ret = sensor_comm_ctrl_send(ctrl, sizeof(*ctrl) + ctrl->length);
 	kfree(ctrl);
 

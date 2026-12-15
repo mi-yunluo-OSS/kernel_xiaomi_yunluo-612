@@ -284,6 +284,18 @@ int swpm_arm_pmu_enable_all(unsigned int enable)
 }
 EXPORT_SYMBOL(swpm_arm_pmu_enable_all);
 
+/*
+ * yunluo: 6.12 checks CPU-wide kernel counters against current's creds
+ * (find_get_context -> perf_allow_cpu), so creating them from modprobe
+ * fails under enforcing SELinux; create them from a kworker instead.
+ */
+static void swpm_arm_pmu_enable_work(struct work_struct *work)
+{
+	swpm_arm_pmu_enable_all(pmu_support);
+	swpm_arm_dsu_pmu_enable(pmu_dsu_support);
+}
+static DECLARE_WORK(swpm_arm_pmu_work, swpm_arm_pmu_enable_work);
+
 int __init swpm_arm_pmu_init(void)
 {
 	int ret, i;
@@ -334,8 +346,7 @@ END:
 	}
 	dsu_cycle_idx = -1;
 
-	swpm_arm_pmu_enable_all(pmu_support);
-	swpm_arm_dsu_pmu_enable(pmu_dsu_support);
+	schedule_work(&swpm_arm_pmu_work);
 
 	return 0;
 }
@@ -343,6 +354,7 @@ module_init(swpm_arm_pmu_init);
 
 void __exit swpm_arm_pmu_exit(void)
 {
+	flush_work(&swpm_arm_pmu_work);
 }
 module_exit(swpm_arm_pmu_exit)
 

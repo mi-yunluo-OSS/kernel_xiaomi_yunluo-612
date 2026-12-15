@@ -2091,9 +2091,91 @@ static long hf_manager_ioctl_stop_state_monitor(struct file *filp,
 	return 0;
 }
 
+/*
+ * 5.10 sensor HAL compat: the stock yunluo HAL sends every 'a' request with the
+ * single 68-byte struct ioctl_packet layout (nr 7 = custom cmd), which the
+ * per-request 6.12 structs no longer match.
+ */
+struct hf_legacy_packet {
+	uint8_t sensor_type;
+	uint8_t padding[3];
+	union {
+		bool status;
+		int8_t byte[64];
+	};
+} __packed __aligned(4);
+
+static long hf_manager_ioctl_legacy(struct file *filp,
+			unsigned int cmd, unsigned long arg)
+{
+	struct hf_client *client = filp->private_data;
+	void __user *ubuf = (void __user *)arg;
+	struct hf_legacy_packet packet;
+	struct hf_device *device = NULL;
+
+	BUILD_BUG_ON(sizeof(struct sensor_info) > sizeof(packet.byte));
+	BUILD_BUG_ON(sizeof(struct custom_cmd) > sizeof(packet.byte));
+	if (copy_from_user(&packet, ubuf, sizeof(packet)))
+		return -EFAULT;
+	if (unlikely(packet.sensor_type >= SENSOR_TYPE_SENSOR_MAX))
+		return -EINVAL;
+
+	switch (_IOC_NR(cmd)) {
+	case 1: /* register status */
+		packet.status = test_bit(packet.sensor_type, sensor_list_bitmap);
+		break;
+	case 2:
+		hf_manager_update_bias(client, packet.sensor_type, packet.status);
+		return 0;
+	case 3:
+		hf_manager_update_cali(client, packet.sensor_type, packet.status);
+		return 0;
+	case 4:
+		hf_manager_update_temp(client, packet.sensor_type, packet.status);
+		return 0;
+	case 5:
+		hf_manager_update_test(client, packet.sensor_type, packet.status);
+		return 0;
+	case 6: /* sensor info */
+		if (!test_bit(packet.sensor_type, sensor_list_bitmap))
+			return -EINVAL;
+		memset(packet.byte, 0, sizeof(packet.byte));
+		if (hf_manager_get_sensor_info(client, packet.sensor_type,
+				(struct sensor_info *)packet.byte))
+			return -EINVAL;
+		break;
+	case 7: /* custom data == 6.12 custom cmd */
+		if (!test_bit(packet.sensor_type, sensor_list_bitmap))
+			return -EINVAL;
+		if (hf_manager_custom_cmd(client, packet.sensor_type,
+				(struct custom_cmd *)packet.byte))
+			return -EINVAL;
+		break;
+	case 8: /* ready status */
+		mutex_lock(&client->core->device_lock);
+		packet.status = true;
+		list_for_each_entry(device, &client->core->device_list, list) {
+			if (!READ_ONCE(device->ready)) {
+				packet.status = false;
+				break;
+			}
+		}
+		mutex_unlock(&client->core->device_lock);
+		break;
+	default:
+		return -EINVAL;
+	}
+	if (copy_to_user(ubuf, &packet, sizeof(packet)))
+		return -EFAULT;
+	return 0;
+}
+
 static long hf_manager_ioctl(struct file *filp,
 			unsigned int cmd, unsigned long arg)
 {
+	if (_IOC_TYPE(cmd) == 'a' && _IOC_SIZE(cmd) == sizeof(struct hf_legacy_packet))
+		return hf_manager_ioctl_legacy(filp, cmd, arg);
+
 	switch (cmd) {
 	case HF_MANAGER_REQUEST_REGISTER_STATUS:
 		return hf_manager_ioctl_request_register(filp, cmd, arg);

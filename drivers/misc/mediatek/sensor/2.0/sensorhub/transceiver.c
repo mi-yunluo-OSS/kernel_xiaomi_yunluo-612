@@ -586,6 +586,10 @@ static int transceiver_enable(struct hf_device *hf_dev,
 			state->enable = true;
 		else
 			sensor_deregister_freq(sensor_type);
+		/* yunluo: ALS is on-change; flush makes fw report current lux right away */
+		if (ret >= 0 && sensor_type == SENSOR_TYPE_LIGHT)
+			transceiver_comm_with(sensor_type,
+				SENS_COMM_CTRL_FLUSH_CMD, NULL, 0);
 	} else {
 		ret = transceiver_comm_with(sensor_type,
 			SENS_COMM_CTRL_DISABLE_CMD, NULL, 0);
@@ -853,6 +857,9 @@ static int transceiver_pm_notifier_call(struct notifier_block *notifier,
 	case PM_POST_SUSPEND:
 		transceiver_comm_with(SENSOR_TYPE_INVALID,
 			SENS_COMM_CTRL_UNMASK_NOTIFY_CMD, NULL, 0);
+		/* yunluo: stock flushes ALS on resume so on-change lux is re-reported */
+		transceiver_comm_with(SENSOR_TYPE_LIGHT,
+			SENS_COMM_CTRL_FLUSH_CMD, NULL, 0);
 		timesync_resume();
 		return NOTIFY_DONE;
 	case PM_SUSPEND_PREPARE:

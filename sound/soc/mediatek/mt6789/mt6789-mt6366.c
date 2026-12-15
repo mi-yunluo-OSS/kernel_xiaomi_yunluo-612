@@ -35,7 +35,7 @@
 
 #if IS_ENABLED(CONFIG_SND_SOC_SIPA_81XX)
 // Audio sixth pa bringup by wangziru 20250530 start
-#include "../../codecs/sipa/sipa_aux_dev_if.h"
+#include "../../codecs/sia81xx/sipa_aux_dev_if.h"
 // Audio sixth pa bringup by wangziru 20250530 end
 #endif
 
