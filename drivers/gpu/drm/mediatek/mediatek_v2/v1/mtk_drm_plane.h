@@ -121,6 +121,9 @@ enum MTK_PLANE_PROP {
 	PLANE_PROP_DIRTY_ROI_W,
 	PLANE_PROP_DIRTY_ROI_H,
 	PLANE_PROP_MODE,
+	/* legacy 5.10 HWC blending props, mapped to alpha/pixel_blend_mode */
+	PLANE_PROP_ALPHA_CON,
+	PLANE_PROP_PLANE_ALPHA,
 	PLANE_PROP_MAX,
 };
 

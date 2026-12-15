@@ -353,6 +353,7 @@ int mi_disp_feature_event_notify_by_type(int disp_id, u32 type, u32 len, u64 val
 	mi_disp_feature_event_notify(&event, (u8 *)&val);
 	return 0;
 }
+EXPORT_SYMBOL(mi_disp_feature_event_notify_by_type);
 void mi_disp_feature_sysfs_notify(int sysfs_node)
 {
 	if (g_disp_feature) {

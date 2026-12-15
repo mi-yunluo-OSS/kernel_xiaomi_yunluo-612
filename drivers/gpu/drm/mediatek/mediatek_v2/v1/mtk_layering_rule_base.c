@@ -3941,6 +3941,10 @@ _copy_layer_info_by_disp(struct drm_mtk_layering_info *disp_info_user,
 	if (debug_mode) {
 		memcpy(disp_info_user->input_config[disp_idx],
 		       l_info->input_config[disp_idx], layer_size);
+		if (debug_mode == 2) {
+			vfree(l_info->input_config[disp_idx]);
+			vfree(l_info->mml_cfg[disp_idx]);
+		}
 	} else {
 		if (copy_to_user(disp_info_user->input_config[disp_idx],
 				 l_info->input_config[disp_idx], layer_size)) {
@@ -5670,16 +5674,141 @@ static int gen_hrt_pattern(struct drm_device *dev)
 
 /**** UT Program end ****/
 
+/* shortcut: HyperOS 5.10 hwcomposer UAPI compat for DRM_IOCTL_MTK_LAYERING_RULE, remove if HWC is upgraded to 6.12 UAPI */
+struct drm_mtk_layer_config_v510 {
+	__u32 ovl_id;
+	__u32 src_fmt;
+	int dataspace;
+	__u32 dst_offset_x, dst_offset_y;
+	__u32 dst_width, dst_height;
+	int ext_sel_layer;
+	__u32 src_offset_x, src_offset_y;
+	__u32 src_width, src_height;
+	__u32 layer_caps;
+	__u32 clip;
+	__u8 compress;
+	__u8 secure;
+};
+
+struct drm_mtk_layering_info_v510 {
+	struct drm_mtk_layer_config_v510 __user *input_config[3];
+	int disp_mode[3];
+	int disp_mode_idx[3];
+	int layer_num[3];
+	int gles_head[3];
+	int gles_tail[3];
+	int hrt_num;
+	int res_idx;
+	__u32 hrt_weight;
+	__u32 hrt_idx;
+	struct mml_frame_info __user *mml_cfg[3];
+};
+
 int mtk_layering_rule_ioctl(struct drm_device *dev, void *data,
 			    struct drm_file *file_priv)
 {
-	struct drm_mtk_layering_info *disp_info_user = data;
-	int ret;
+	struct drm_mtk_layering_info_v510 *v510 = data;
+	struct drm_mtk_layering_info kinfo;
+	struct drm_mtk_layer_config *kcfg[3] = { NULL, NULL, NULL };
+	struct drm_mtk_layer_config_v510 *ucfg[3] = { NULL, NULL, NULL };
+	int i, j, ret = 0;
 
-	ret = layering_rule_start(disp_info_user, 0, dev);
-	if (ret < 0)
+	memset(&kinfo, 0, sizeof(kinfo));
+	for (i = 3; i < LYE_CRTC; i++) {
+		kinfo.gles_head[i] = -1;
+		kinfo.gles_tail[i] = -1;
+	}
+	kinfo.hrt_num = v510->hrt_num;
+	kinfo.res_idx = v510->res_idx;
+	kinfo.hrt_weight = v510->hrt_weight;
+	kinfo.hrt_idx = v510->hrt_idx;
+
+	for (i = 0; i < 3; i++) {
+		int n = v510->layer_num[i];
+
+		kinfo.disp_mode[i] = v510->disp_mode[i];
+		kinfo.disp_mode_idx[i] = v510->disp_mode_idx[i];
+		kinfo.layer_num[i] = n;
+		kinfo.gles_head[i] = v510->gles_head[i];
+		kinfo.gles_tail[i] = v510->gles_tail[i];
+
+		if (n <= 0 || n >= DISP_LAYER_RULE_MAX_NUM || !v510->input_config[i])
+			continue;
+
+		ucfg[i] = kcalloc(n, sizeof(*ucfg[i]), GFP_KERNEL);
+		kcfg[i] = kcalloc(n, sizeof(*kcfg[i]), GFP_KERNEL);
+		if (!ucfg[i] || !kcfg[i]) {
+			ret = -ENOMEM;
+			goto out_free;
+		}
+		if (copy_from_user(ucfg[i], v510->input_config[i], n * sizeof(*ucfg[i]))) {
+			ret = -EFAULT;
+			goto out_free;
+		}
+		for (j = 0; j < n; j++) {
+			kcfg[i][j].ovl_id = ucfg[i][j].ovl_id;
+			kcfg[i][j].src_fmt = ucfg[i][j].src_fmt;
+			kcfg[i][j].dataspace = ucfg[i][j].dataspace;
+			kcfg[i][j].dst_offset_x = ucfg[i][j].dst_offset_x;
+			kcfg[i][j].dst_offset_y = ucfg[i][j].dst_offset_y;
+			kcfg[i][j].dst_width = ucfg[i][j].dst_width;
+			kcfg[i][j].dst_height = ucfg[i][j].dst_height;
+			kcfg[i][j].ext_sel_layer = ucfg[i][j].ext_sel_layer;
+			kcfg[i][j].src_offset_x = ucfg[i][j].src_offset_x;
+			kcfg[i][j].src_offset_y = ucfg[i][j].src_offset_y;
+			kcfg[i][j].src_width = ucfg[i][j].src_width;
+			kcfg[i][j].src_height = ucfg[i][j].src_height;
+			kcfg[i][j].layer_caps = ucfg[i][j].layer_caps;
+			kcfg[i][j].clip = ucfg[i][j].clip;
+			kcfg[i][j].compress = ucfg[i][j].compress;
+			kcfg[i][j].secure = ucfg[i][j].secure;
+		}
+		kinfo.input_config[i] = kcfg[i];
+	}
+
+	ret = layering_rule_start(&kinfo, 2, dev);
+	if (ret < 0) {
 		DDPPR_ERR("layering_rule_start error:%d\n", ret);
+		goto out_free;
+	}
 
+	v510->hrt_num = kinfo.hrt_num;
+	v510->res_idx = kinfo.res_idx;
+	v510->hrt_weight = kinfo.hrt_weight;
+	v510->hrt_idx = kinfo.hrt_idx;
+	for (i = 0; i < 3; i++) {
+		v510->gles_head[i] = kinfo.gles_head[i];
+		v510->gles_tail[i] = kinfo.gles_tail[i];
+		if (!kcfg[i])
+			continue;
+		for (j = 0; j < kinfo.layer_num[i]; j++) {
+			ucfg[i][j].ovl_id = kcfg[i][j].ovl_id;
+			ucfg[i][j].src_fmt = kcfg[i][j].src_fmt;
+			ucfg[i][j].dataspace = kcfg[i][j].dataspace;
+			ucfg[i][j].dst_offset_x = kcfg[i][j].dst_offset_x;
+			ucfg[i][j].dst_offset_y = kcfg[i][j].dst_offset_y;
+			ucfg[i][j].dst_width = kcfg[i][j].dst_width;
+			ucfg[i][j].dst_height = kcfg[i][j].dst_height;
+			ucfg[i][j].ext_sel_layer = kcfg[i][j].ext_sel_layer;
+			ucfg[i][j].src_offset_x = kcfg[i][j].src_offset_x;
+			ucfg[i][j].src_offset_y = kcfg[i][j].src_offset_y;
+			ucfg[i][j].src_width = kcfg[i][j].src_width;
+			ucfg[i][j].src_height = kcfg[i][j].src_height;
+			ucfg[i][j].layer_caps = kcfg[i][j].layer_caps;
+			ucfg[i][j].clip = kcfg[i][j].clip;
+			ucfg[i][j].compress = kcfg[i][j].compress;
+			ucfg[i][j].secure = kcfg[i][j].secure;
+		}
+		if (copy_to_user(v510->input_config[i], ucfg[i],
+				 kinfo.layer_num[i] * sizeof(*ucfg[i])))
+			DDPPR_ERR("layering_rule_ioctl v510 copy_to_user failed\n");
+	}
+
+out_free:
+	for (i = 0; i < 3; i++) {
+		kfree(kcfg[i]);
+		kfree(ucfg[i]);
+	}
 	return 0;
 }
 

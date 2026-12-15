@@ -176,6 +176,8 @@ static struct mtk_drm_property mtk_plane_property[PLANE_PROP_MAX] = {
 	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_W", 0, ULONG_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "DIRTY_ROI_H", 0, ULONG_MAX, 0},
 	{DRM_MODE_PROP_ATOMIC, "MODE", 0, UINT_MAX, 0},
+	{DRM_MODE_PROP_ATOMIC, "PLANE_PROP_ALPHA_CON", 0, 0x1, 0x1},
+	{DRM_MODE_PROP_ATOMIC, "PLANE_PROP_PLANE_ALPHA", 0, 0xFF, 0xFF},
 };
 
 static void mtk_plane_reset(struct drm_plane *plane)
@@ -198,6 +200,8 @@ static void mtk_plane_reset(struct drm_plane *plane)
 	plane->state->alpha = DRM_BLEND_ALPHA_OPAQUE;
 	plane->state->pixel_blend_mode = DRM_MODE_BLEND_PIXEL_NONE;
 
+	state->prop_val[PLANE_PROP_ALPHA_CON] = 0x1;
+	state->prop_val[PLANE_PROP_PLANE_ALPHA] = 0xFF;
 	state->base.plane = plane;
 	state->pending.format = DRM_FORMAT_RGB565;
 }
@@ -235,6 +239,10 @@ mtk_plane_duplicate_state(struct drm_plane *plane)
 	}
 
 	state->base.alpha = old_state->base.alpha;
+	state->prop_val[PLANE_PROP_ALPHA_CON] =
+		old_state->prop_val[PLANE_PROP_ALPHA_CON];
+	state->prop_val[PLANE_PROP_PLANE_ALPHA] =
+		old_state->prop_val[PLANE_PROP_PLANE_ALPHA];
 
 	state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS] =
 		old_state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS];
@@ -314,6 +322,13 @@ static int mtk_plane_atomic_get_property(struct drm_plane *plane,
 	return -EINVAL;
 }
 
+/* shortcut: allow MediaTek custom AFBC/premultiplied modifiers on 6.12 DRM core where fb_modifiers_not_supported defaults to false */
+static bool mtk_plane_format_mod_supported(struct drm_plane *plane,
+					   u32 format, u64 modifier)
+{
+	return true;
+}
+
 static const struct drm_plane_funcs mtk_plane_funcs = {
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane = drm_atomic_helper_disable_plane,
@@ -323,6 +338,7 @@ static const struct drm_plane_funcs mtk_plane_funcs = {
 	.atomic_destroy_state = mtk_drm_plane_destroy_state,
 	.atomic_set_property = mtk_plane_atomic_set_property,
 	.atomic_get_property = mtk_plane_atomic_get_property,
+	.format_mod_supported = mtk_plane_format_mod_supported,
 };
 
 static int mtk_plane_atomic_check(struct drm_plane *plane,
@@ -341,6 +357,19 @@ static int mtk_plane_atomic_check(struct drm_plane *plane,
 	if (!mtk_fb_get_gem_obj(fb) && fb->format->format != DRM_FORMAT_C8) {
 		DRM_DEBUG_KMS("buffer is null\n");
 		return -EFAULT;
+	}
+
+	/* 5.10 HWC only sets the legacy props, never "alpha"/"pixel blend mode" */
+	{
+		struct mtk_plane_state *ms = to_mtk_plane_state(new_plane_state);
+
+		new_plane_state->alpha = (ms->prop_val[PLANE_PROP_PLANE_ALPHA] & 0xFF) * 0x101;
+		if (!ms->prop_val[PLANE_PROP_ALPHA_CON])
+			new_plane_state->pixel_blend_mode = DRM_MODE_BLEND_PIXEL_NONE;
+		else if (fb->modifier & MTK_FMT_PREMULTIPLIED)
+			new_plane_state->pixel_blend_mode = DRM_MODE_BLEND_PREMULTI;
+		else
+			new_plane_state->pixel_blend_mode = DRM_MODE_BLEND_COVERAGE;
 	}
 
 	if (!new_plane_state->crtc)
