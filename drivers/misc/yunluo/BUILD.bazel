@@ -1,0 +1,55 @@
+load("//build/bazel_mgk_rules:mgk_ddk_ko.bzl", "define_mgk_ddk_ko")
+
+package(
+    default_visibility = [
+        "//visibility:public",
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "double_click",
+    srcs = [
+        "double_click.c",
+    ],
+    out = "double_click.ko",
+    copts = [
+        "-I$(DEVICE_MODULES_PATH)/include",
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "hwid",
+    srcs = [
+        "hwid.c",
+    ],
+    out = "hwid.ko",
+    copts = [
+        "-I$(DEVICE_MODULES_PATH)/include",
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "bat_id_adc",
+    srcs = [
+        "bat_id_adc.c",
+    ],
+    hdrs = [
+        "bat_id_adc.h",
+    ],
+    includes = ["."],
+    out = "bat_id_adc.ko",
+    copts = [
+        "-I$(DEVICE_MODULES_PATH)/include",
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "simtray",
+    srcs = [
+        "simtray.c",
+    ],
+    out = "simtray.ko",
+    copts = [
+        "-I$(DEVICE_MODULES_PATH)/include",
+    ],
+)

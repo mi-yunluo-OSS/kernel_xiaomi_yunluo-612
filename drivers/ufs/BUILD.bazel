@@ -64,7 +64,7 @@ define_mgk_ddk_ko(
 		"//kernel_device_modules-{}/drivers/misc/mediatek/power_throttling:mtk_low_battery_throttling".format(kernel_version),
 		"//kernel_device_modules-{}/drivers/misc/mediatek/sda:irq-dbg".format(kernel_version),
 		"//kernel_device_modules-{}/drivers/ufs:ufs-mediatek-dbg".format(kernel_version),
-		"//kernel_device_modules-{}/drivers/misc/xiaomi/miev:miev".format(kernel_version),
+		#"//kernel_device_modules-{}/drivers/misc/xiaomi/miev:miev".format(kernel_version),
 	],
 
 	includes = [
@@ -103,36 +103,36 @@ define_mgk_ddk_ko(
 				"mi_ufs/feature/ffu/*.c",
 			]),
 		},
-		"CONFIG_SCSI_UFSHCD_PLATFORM": {
-			True: [
-				"mi_ufs/host/mi_ufshcd-pltfrm.c",
-			],
-		},
-		"CONFIG_DEBUG_FS": {
-			True: [
-				"mi_ufs/core/mi_ufs-debugfs.c",
-			],
-		},
-		"CONFIG_SCSI_UFS_BSG": {
-			True: [
-				"mi_ufs/core/mi_ufs_bsg.c",
-			],
-		},
-		"CONFIG_SCSI_UFS_CRYPTO": {
-			True: [
-				"mi_ufs/core/mi_ufshcd-crypto.c",
-			],
-		},
-		"CONFIG_SCSI_UFS_FAULT_INJECTION": {
-			True: [
-				"mi_ufs/core/mi_ufs-fault-injection.c",
-			],
-		},
-		"CONFIG_SCSI_UFS_HWMON": {
-			True: [
-				"mi_ufs/core/mi_ufs-hwmon.c",
-			],
-		},
+		#"CONFIG_SCSI_UFSHCD_PLATFORM": {
+		#	True: [
+		#		"mi_ufs/host/mi_ufshcd-pltfrm.c",
+		#	],
+		#},
+		#"CONFIG_DEBUG_FS": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufs-debugfs.c",
+		#	],
+		#},
+		#"CONFIG_SCSI_UFS_BSG": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufs_bsg.c",
+		#	],
+		#},
+		#"CONFIG_SCSI_UFS_CRYPTO": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufshcd-crypto.c",
+		#	],
+		#},
+		#"CONFIG_SCSI_UFS_FAULT_INJECTION": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufs-fault-injection.c",
+		#	],
+		#},
+		#"CONFIG_SCSI_UFS_HWMON": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufs-hwmon.c",
+		#	],
+		#},
 	# mi_ufs .c end
 		"CONFIG_MTK_BLOCK_IO_TRACER": {
 			True: [
@@ -209,7 +209,7 @@ define_mgk_ddk_ko(
 		"//kernel_device_modules-{}/drivers/misc/mediatek/power_throttling:mtk_low_battery_throttling".format(kernel_version),
 		"//kernel_device_modules-{}/drivers/ufs:ufs-mediatek-dbg".format(kernel_version),
 		"//kernel_device_modules-{}/drivers/ufs:ufs-mediatek-mod".format(kernel_version),
-		"//kernel_device_modules-{}/drivers/misc/xiaomi/miev:miev".format(kernel_version),
+		#"//kernel_device_modules-{}/drivers/misc/xiaomi/miev:miev".format(kernel_version),
 	],
 
 	includes = [
@@ -249,36 +249,36 @@ define_mgk_ddk_ko(
 				"mi_ufs/feature/ffu/*.c",
 			]),
 		},
-		"CONFIG_SCSI_UFSHCD_PLATFORM": {
-			True: [
-				"mi_ufs/host/mi_ufshcd-pltfrm.c",
-			],
-		},
-		"CONFIG_DEBUG_FS": {
-			True: [
-				"mi_ufs/core/mi_ufs-debugfs.c",
-			],
-		},
-		"CONFIG_SCSI_UFS_BSG": {
-			True: [
-				"mi_ufs/core/mi_ufs_bsg.c",
-			],
-		},
-		"CONFIG_SCSI_UFS_CRYPTO": {
-			True: [
-				"mi_ufs/core/mi_ufshcd-crypto.c",
-			],
-		},
-		"CONFIG_SCSI_UFS_FAULT_INJECTION": {
-			True: [
-				"mi_ufs/core/mi_ufs-fault-injection.c",
-			],
-		},
-		"CONFIG_SCSI_UFS_HWMON": {
-			True: [
-				"mi_ufs/core/mi_ufs-hwmon.c",
-			],
-		},
+		#"CONFIG_SCSI_UFSHCD_PLATFORM": {
+		#	True: [
+		#		"mi_ufs/host/mi_ufshcd-pltfrm.c",
+		#	],
+		#},
+		#"CONFIG_DEBUG_FS": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufs-debugfs.c",
+		#	],
+		#},
+		#"CONFIG_SCSI_UFS_BSG": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufs_bsg.c",
+		#	],
+		#},
+		#"CONFIG_SCSI_UFS_CRYPTO": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufshcd-crypto.c",
+		#	],
+		#},
+		#"CONFIG_SCSI_UFS_FAULT_INJECTION": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufs-fault-injection.c",
+		#	],
+		#},
+		#"CONFIG_SCSI_UFS_HWMON": {
+		#	True: [
+		#		"mi_ufs/core/mi_ufs-hwmon.c",
+		#	],
+		#},
 	# mi_ufs .c end
 		"CONFIG_MTK_BLOCK_IO_TRACER": {
 			True: [

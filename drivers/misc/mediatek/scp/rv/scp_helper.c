@@ -2349,18 +2349,26 @@ void scp_region_info_init(void)
 #if SCP_RESERVED_MEM && IS_ENABLED(CONFIG_OF_RESERVED_MEM)
 	uint32_t scp_region_info_copy_arr[sizeof(scp_region_info_copy)/sizeof(uint32_t)];
 	uint32_t i;
+	bool smc_ok = scpreg.secure_dump;
 
 	pr_debug("[SCP] scp_region_info_init\n");
 	/*get scp loader/firmware info from tfa. */
-	if (scpreg.secure_dump) {
+	/* Older TF-A (e.g. yunluo stock) lacks OP_GET_REGION_INFO and answers
+	 * some indexes with an errno; then fall back to SCP SRAM like 5.10 did.
+	 */
+	for (i = 0; smc_ok && i < ARRAY_SIZE(scp_region_info_copy_arr); i++) {
+		scp_region_info_copy_arr[i] = scp_do_get_region_info(i);
+		if (IS_ERR_VALUE((unsigned long)(int)scp_region_info_copy_arr[i]))
+			smc_ok = false;
+	}
 
-		for (i = 0; i < sizeof(scp_region_info_copy_arr)/sizeof(uint32_t); i++)
-			scp_region_info_copy_arr[i] = scp_do_get_region_info(i);
-
+	if (smc_ok) {
 		memcpy_from_scp(&scp_region_info_copy,
 			&scp_region_info_copy_arr, sizeof(scp_region_info_copy));
 
 	} else {
+		if (scpreg.secure_dump)
+			pr_notice("[SCP] TF-A region info unsupported, using SRAM\n");
 #else
 	{
 #endif

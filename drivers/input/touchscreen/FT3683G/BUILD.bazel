@@ -61,7 +61,7 @@ define_mgk_ddk_ko(
             "//kernel_device_modules-{}/drivers/power/supply:ddk_public_headers".format(kernel_version),
             "//kernel_device_modules-{}/drivers/power/supply/hq_chg/charger_class:ddk_public_headers".format(kernel_version),
             "//kernel_device_modules-{}/drivers/gpu/drm/mediatek/mediatek_v2:ddk_public_headers".format(kernel_version),
-            "//kernel_device_modules-{}/drivers/misc/hq_typec/tcpc:ddk_public_headers".format(kernel_version),
+            "//kernel_device_modules-{}/drivers/misc/mediatek/typec/tcpc:ddk_public_headers".format(kernel_version),
     ],
     includes = ["include",
 		".",
@@ -82,6 +82,6 @@ define_mgk_ddk_ko(
         "//kernel_device_modules-{}/sound/soc/codecs/switch:switch_class".format(kernel_version),
         "//kernel_device_modules-{}/drivers/misc/hqsysfs:hqsysfs".format(kernel_version),
         "//kernel_device_modules-{}/drivers/soc/mediatek:mtk_tinysys_ipi".format(kernel_version),
-        "//kernel_device_modules-{}/drivers/misc/hq_typec/tcpc:tcpc_class".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/typec/tcpc:tcpc_class".format(kernel_version),
     ],
 )

@@ -12,8 +12,8 @@
 /* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 start */
 #if IS_ENABLED( CONFIG_TCPC_CLASS)
 #include <linux/usb/composite.h>
-#include "../../../hq_typec/tcpc/inc/tcpm.h"
-#include "../../../hq_typec/tcpc/inc/tcpci_core.h"
+#include "../../typec/tcpc/inc/tcpm.h"
+#include "../../typec/tcpc/inc/tcpci_core.h"
 #endif
 /* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 end */
 #include "musb_core.h"
@@ -138,6 +138,7 @@ static int service_tx_status_request(
 #if IS_ENABLED(CONFIG_TCPC_CLASS)
 static bool is_usb_pd(void)
 {
+#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
 	struct tcpc_device *tcpc_dev;
 	struct pd_port *pd_port;
 	tcpc_dev = tcpc_dev_get_by_name("type_c_port0");
@@ -151,6 +152,9 @@ static bool is_usb_pd(void)
 		return true;
 	else
 		return false;
+#else
+	return false;
+#endif
 }
 
 static void config_desc(struct usb_composite_dev *cdev, unsigned w_value)

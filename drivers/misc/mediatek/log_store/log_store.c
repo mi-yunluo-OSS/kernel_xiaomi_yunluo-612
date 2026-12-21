@@ -731,6 +731,9 @@ void set_boot_phase(u32 step)
 	int ret = 0;
 #endif
 
+	if (sram_header == NULL)
+		return;
+
 	if (sram_header->reserve[SRAM_PMIC_BOOT_PHASE] == FLAG_ENABLE) {
 		set_pmic_boot_phase(step);
 		if (last_boot_phase == 0)
@@ -957,7 +960,8 @@ static unsigned int get_boot_mode_from_dts(void)
 
 int logstore_reset(struct notifier_block *nb, unsigned long action, void *data)
 {
-	if(data == NULL)
+	/* sram_header is NULL when LK's header sig didn't match; notifier is registered anyway */
+	if (data == NULL || sram_header == NULL)
 		return 0;
 
 	pr_info("reboot reason: %s\n", (char *)data);

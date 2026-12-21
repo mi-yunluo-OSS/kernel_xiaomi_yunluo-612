@@ -62,7 +62,7 @@
 			    loglevel=8 \
 			    8250.nr_uarts=4 restrict_cma_redirect \
 			    androidboot.hardware=mt6789 \
-			    initcall_debug=1 transparent_hugepage=never \
+			    transparent_hugepage=never \
 			    vmalloc=400M swiotlb=noforce \
 			    android_arch_task_struct_size=512 \
 			    firmware_class.path=/vendor/firmware pelt=8\
@@ -1448,7 +1448,7 @@
 				CPU_therm_crit: CPU-therm-cri {
 					temperature = <113500>;
 					hysteresis = <2000>;
-					type = "critical";
+					type = "passive";
 				};
 			};
 	        };
@@ -1463,7 +1463,7 @@
 				charge_therm_crit: charge-therm-cri {
 					temperature = <113500>;
 					hysteresis = <2000>;
-					type = "critical";
+					type = "passive";
 				};
 			};
 		};
@@ -1852,11 +1852,6 @@
 
 	touch: touch {
 		compatible = "mediatek,touch";
-	};
-	xiaomi_touch{
-		compatible = "xiaomi-touch";
-		status = "ok";
-		touch,name = "xiaomi-touch";
 	};
 	scpsys: power-controller@10006000 {
 		compatible = "mediatek,mt6789-scpsys", "syscon";
@@ -7634,6 +7629,10 @@
 				 "idx_cnt,lock,idx_rechk,lock_rechk,valid,off_hint,diff_us";
 		};
 	};
+
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+	};
 };
 
 &i2c5 {
@@ -7905,17 +7904,18 @@
 };
 
 &mt6358_vsim1_reg {
-	regulator-min-microvolt = <0>;
+	regulator-min-microvolt = <1700000>;
 };
 
 &mt6358_vsim2_reg {
-	regulator-min-microvolt = <0>;
+	regulator-min-microvolt = <1700000>;
 };
 
 /delete-node/ &mt6358_vpa_reg;
 
 &mtk_gauge {
 	charger = <&mt6375_chg>;
+	rbat-pull-up-r = <(100000)>;
 };
 
 &mddriver {

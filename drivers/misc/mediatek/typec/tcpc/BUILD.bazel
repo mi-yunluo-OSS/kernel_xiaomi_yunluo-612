@@ -1,10 +1,17 @@
 load("//build/bazel_mgk_rules:mgk_ddk_ko.bzl", "define_mgk_ddk_ko")
+load("//build/kernel/kleaf:kernel.bzl", "ddk_headers")
 load("@mgk_info//:kernel_version.bzl", "kernel_version",)
 
 package(
     default_visibility = [
         "//visibility:public",
     ],
+)
+
+ddk_headers(
+    name = "ddk_public_headers",
+    includes = ["inc", "."],
+    hdrs = glob(["inc/*.h", "*.h"]),
 )
 
 filegroup(
@@ -161,3 +168,57 @@ define_mgk_ddk_ko(
         "-I$(DEVICE_MODULES_PATH)/drivers/mfd/",
     ],
 ) for chip in CHIP_NAME]
+
+define_mgk_ddk_ko(
+    name = "tcpc_fusb303",
+    srcs = [
+        "tcpc_fusb303.c",
+    ],
+    includes = [".", "inc"],
+    hdrs = glob(["inc/*.h", "*.h"]),
+    header_deps = [
+        ":ddk_public_headers",
+    ],
+    ko_deps = [
+        ":tcpc_class",
+        ":pd_dbg_info",
+    ],
+    local_defines = [
+        "CONFIG_TCPC_CLASS=1",
+        "CONFIG_PD_DBG_INFO=1",
+        "CONFIG_MTK_TYPEC_WATER_DETECT=1",
+        "CONFIG_PRIZE_TYPEC_POSITIVE_NEGATIVE=1",
+        "CONFIG_WAIT_TX_RETRY_DONE=1",
+    ],
+    copts = [
+        "-Wno-undef",
+        "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/typec/tcpc/inc",
+    ],
+)
+
+define_mgk_ddk_ko(
+    name = "tcpc_wusb3801",
+    srcs = [
+        "tcpc_wusb3801.c",
+    ],
+    includes = [".", "inc"],
+    hdrs = glob(["inc/*.h", "*.h"]),
+    header_deps = [
+        ":ddk_public_headers",
+    ],
+    ko_deps = [
+        ":tcpc_class",
+        ":pd_dbg_info",
+    ],
+    local_defines = [
+        "CONFIG_TCPC_CLASS=1",
+        "CONFIG_PD_DBG_INFO=1",
+        "CONFIG_MTK_TYPEC_WATER_DETECT=1",
+        "CONFIG_PRIZE_TYPEC_POSITIVE_NEGATIVE=1",
+        "CONFIG_WAIT_TX_RETRY_DONE=1",
+    ],
+    copts = [
+        "-Wno-undef",
+        "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/typec/tcpc/inc",
+    ],
+)

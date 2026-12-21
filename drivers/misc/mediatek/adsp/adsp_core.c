@@ -755,7 +755,7 @@ static int adsp_system_init(void)
 	return ret;
 }
 
-#if IS_ENABLED(CONFIG_DEVICE_MODULES_MTK_DEVAPC)
+#if 0 /* MT6789 uses device-apc-common-legacy */
 static bool devapc_power_cb(void)
 {
 	adsp_check_adsppll_freq(ADSPPLLDIV);
@@ -816,7 +816,7 @@ int adsp_system_bootup(void)
 
 	adsp_deregister_feature(SYSTEM_FEATURE_ID);
 
-#if IS_ENABLED(CONFIG_DEVICE_MODULES_MTK_DEVAPC)
+#if 0 /* MT6789 uses device-apc-common-legacy */
 	register_devapc_power_callback(&devapc_power_handle);
 #endif
 

@@ -1,0 +1,6 @@
+load("//build/kernel/kleaf:kernel.bzl", "kernel_dtstree")
+
+kernel_dtstree(
+    name = "mtk_dt",
+    visibility = ["//visibility:public"],
+)

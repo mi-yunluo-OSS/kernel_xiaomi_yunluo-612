@@ -29,10 +29,10 @@ define_mgk_ddk_ko(
         "extcon-mtk-usb.c",
     ],
     header_deps = [
-        "//kernel_device_modules-{}/drivers/misc/hq_typec/tcpc:ddk_public_headers".format(kernel_version),
+        "//kernel_device_modules-{}/drivers/misc/mediatek/typec/tcpc:ddk_public_headers".format(kernel_version),
     ],
     ko_deps = [
-	"//kernel_device_modules-{}/drivers/misc/hq_typec/tcpc:tcpc_class".format(kernel_version),
+	"//kernel_device_modules-{}/drivers/misc/mediatek/typec/tcpc:tcpc_class".format(kernel_version),
     ],
     hdrs = glob(["**/*.h"]),
     includes = ["."],
@@ -40,6 +40,6 @@ define_mgk_ddk_ko(
     },
     out = "extcon-mtk-usb.ko",
     copts = [
-        "-I$(DEVICE_MODULES_PATH)/drivers/misc/hq_typec/tcpc/inc",
+        "-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/typec/tcpc/inc",
     ],
 )
