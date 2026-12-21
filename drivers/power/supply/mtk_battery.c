@@ -152,6 +152,7 @@ bool is_algo_active(struct mtk_battery *gm)
 
 int fgauge_get_profile_id(struct mtk_battery *gm)
 {
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 	struct auth_device *auth_dev;
 	auth_dev = get_batt_auth_by_name("secret_ic");
 	if (IS_ERR_OR_NULL(auth_dev)) {
@@ -160,6 +161,9 @@ int fgauge_get_profile_id(struct mtk_battery *gm)
 	}
 	pr_err("%s: battery id  = %d\n", __func__, auth_dev->battery_id);
 	return auth_dev->battery_id;
+#else
+	return 0;
+#endif
 }
 
 int get_iavg_gap(struct mtk_battery *gm)
@@ -218,6 +222,7 @@ int get_iavg_gap(struct mtk_battery *gm)
 /* O6 code by shaowen at 2025.7.3 - start*/
 int fgauge_get_cycle_count(void)
 {
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 	struct auth_device *auth_dev;
 	u32 cycle_count = 0;
 	int ret = 0;
@@ -236,6 +241,9 @@ int fgauge_get_cycle_count(void)
 	pr_err("[%s] cycle_count = %d\n", __func__, cycle_count);
 
 	return cycle_count;
+#else
+	return 0;
+#endif
 }
 /* O6 code  by shaowen at 2025.7.3 - end*/
 
@@ -641,13 +649,13 @@ int adc_battemp(struct mtk_battery *gm, int res)
 	ptable = gm->tmp_table;
 	if (res >= ptable[0].TemperatureR) {
 		tbatt_value = -400;
-	} else if (res <= ptable[20].TemperatureR) {
-		tbatt_value = 600;
+	} else if (res <= ptable[26].TemperatureR) {
+		tbatt_value = 900;
 	} else {
 		res1 = ptable[0].TemperatureR;
 		tmp1 = ptable[0].BatteryTemp;
 
-		for (i = 0; i <= 20; i++) {
+		for (i = 0; i <= 26; i++) {
 			if (res >= ptable[i].TemperatureR) {
 				res2 = ptable[i].TemperatureR;
 				tmp2 = ptable[i].BatteryTemp;

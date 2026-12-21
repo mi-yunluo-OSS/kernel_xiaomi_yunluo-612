@@ -100,6 +100,24 @@ int get_charger_exist(void)
 			return true;
 	}
 
+	psy = power_supply_get_by_name("mtk-master-charger");
+	if (psy != NULL) {
+		ret = power_supply_get_property(psy,
+			POWER_SUPPLY_PROP_ONLINE, &val);
+		power_supply_put(psy);
+		if (val.intval == true && ret == 0)
+			return true;
+	}
+
+	psy = power_supply_get_by_name("primary_chg");
+	if (psy != NULL) {
+		ret = power_supply_get_property(psy,
+			POWER_SUPPLY_PROP_ONLINE, &val);
+		power_supply_put(psy);
+		if (val.intval == true && ret == 0)
+			return true;
+	}
+
 	return false;
 }
 
@@ -540,8 +558,8 @@ void fg_construct_battery_profile_by_vboot(struct mtk_battery *gm,
 				_vboot, profile_p[j].voltage, algo->qmax_t_0ma);
 		}
 
-		if (algo->qmax_t_0ma > 50000) {
-			bm_err(gm, "[ERR][%s]index %d idx:%d _vboot:%d %d qmax_t_0ma:[%d => 50000]\n",
+		if (algo->qmax_t_0ma > 100000) {
+			bm_err(gm, "[ERR][%s]index %d idx:%d _vboot:%d %d qmax_t_0ma:[%d => 100000]\n",
 				__func__,
 				table_index, j,
 				_vboot, profile_p[j].voltage, algo->qmax_t_0ma);
@@ -574,8 +592,8 @@ void fg_construct_battery_profile_by_vboot(struct mtk_battery *gm,
 				algo->qmax_t_0ma_tb1);
 		}
 
-		if (algo->qmax_t_0ma_tb1 > 50000) {
-			bm_err(gm, "[ERR][%s]index %d idx:%d _vboot:%d %d qmax_t_0ma_tb1:[%d => 50000]\n",
+		if (algo->qmax_t_0ma_tb1 > 100000) {
+			bm_err(gm, "[ERR][%s]index %d idx:%d _vboot:%d %d qmax_t_0ma_tb1:[%d => 100000]\n",
 				__func__,
 				table_index, j,
 				_vboot, profile_p[j].voltage,
@@ -1192,6 +1210,10 @@ void fgr_dod_init(struct mtk_battery *gm)
 	int init_swocv = get_ptim_vbat(gm);
 	int con0_soc = gauge_get_int_property(gm, GAUGE_PROP_CON0_SOC);
 	int con0_uisoc = gauge_get_int_property(gm, GAUGE_PROP_RTC_UI_SOC);
+	int ptim_i = get_ptim_i(gm);
+	int boot_temp = force_get_tbat(gm, true);
+	int est_ocv;
+	int ocv_soc;
 
 	struct mtk_battery_algo *algo;
 	struct fuel_gauge_custom_data *pdata;
@@ -1202,9 +1224,15 @@ void fgr_dod_init(struct mtk_battery *gm)
 	algo->rtc_ui_soc = UNIT_TRANS_100 * con0_uisoc;
 	init_swocv = gauge_get_int_property(gm, GAUGE_PROP_PTIM_BATTERY_VOLTAGE)
 		* 10;
+	est_ocv = init_swocv + (ptim_i * 80) / 1000;
+	ocv_soc = OCV_to_SOC_c(gm, est_ocv);
 
-	if (algo->rtc_ui_soc == 0 || con0_soc == 0) {
-		algo->rtc_ui_soc = OCV_to_SOC_c(gm, init_swocv);
+	if (algo->rtc_ui_soc == 0 || con0_soc == 0 ||
+	    (ocv_soc > 0 && abs(algo->rtc_ui_soc - ocv_soc) > 1200 &&
+	     abs(ptim_i) < 25000 && boot_temp >= 15)) {
+		algo->rtc_ui_soc = ocv_soc;
+		if (algo->rtc_ui_soc > 10000)
+			algo->rtc_ui_soc = 10000;
 		algo->fg_c_d0_soc = algo->rtc_ui_soc;
 
 		if (algo->rtc_ui_soc < 0) {
@@ -1215,9 +1243,10 @@ void fgr_dod_init(struct mtk_battery *gm)
 		}
 
 		algo->ui_d0_soc = algo->rtc_ui_soc;
-		bm_err(gm, "[%s]rtcui=0 case,init_swocv=%d,OCV_to_SOC_c=%d ui:[%d %d] con0_soc=[%d %d]\n",
+		bm_err(gm, "[%s]rtcui ocv resync,init_swocv=%d,est_ocv=%d,ptim_i=%d,temp=%d,OCV_to_SOC_c=%d ui:[%d %d] con0_soc=[%d %d]\n",
 			__func__,
-			init_swocv, algo->fg_c_d0_soc,
+			init_swocv, est_ocv, ptim_i, boot_temp,
+			algo->fg_c_d0_soc,
 			algo->ui_d0_soc, algo->rtc_ui_soc,
 			con0_soc, con0_uisoc);
 	} else {
@@ -1409,6 +1438,16 @@ void fgr_int_end_flow(struct mtk_battery *gm, unsigned int intr_no)
 		gauge_set_property(gm, GAUGE_PROP_CON0_SOC, algo->soc);
 
 	fgr_error_calibration2(gm, intr_no);
+	if (intr_no != FG_INTR_FG_TIME && intr_no != FG_INTR_CHR_FULL &&
+	    algo->ui_soc < 10000 && get_charger_exist()) {
+		int ibat = 0;
+		bool eoc = (gm->bm && gm->bm->bs_data.bat_status == POWER_SUPPLY_STATUS_FULL);
+
+		if (!eoc && !gauge_get_property_control(gm, GAUGE_PROP_BATTERY_CURRENT, &ibat, 0))
+			eoc = (vbat >= 4430 && ibat >= 0 && ibat < 5000);
+		if (eoc)
+			set_fg_time(gm, 10);
+	}
 	bm_debug(gm, "[%s][%s]soc:%d, c_soc:%d ui_soc:%d VBAT %d T:[%d C:%d] car:%d\n",
 		__func__,
 		intr_name, algo->soc, algo->fg_c_soc,
@@ -1601,6 +1640,55 @@ void fgr_bat_int2_handler(struct mtk_battery *gm, int source)
 
 }
 
+static bool fgr_is_eoc_full(struct mtk_battery *gm)
+{
+	int vbat = 0;
+	int ibat = 0;
+
+	if (!get_charger_exist())
+		return false;
+
+	if (gm->bm && gm->bm->bs_data.bat_status == POWER_SUPPLY_STATUS_FULL)
+		return true;
+
+	if (!gauge_get_property_control(gm, GAUGE_PROP_BATTERY_VOLTAGE, &vbat, 0) &&
+	    !gauge_get_property_control(gm, GAUGE_PROP_BATTERY_CURRENT, &ibat, 0)) {
+		if (vbat >= 4430 && ibat >= 0 && ibat < 5000)
+			return true;
+	}
+
+	return false;
+}
+
+static void fgr_chr_full_handler(struct mtk_battery *gm)
+{
+	struct mtk_battery_algo *algo = &gm->algo;
+
+	if (algo->ui_soc < 10000) {
+		algo->ui_soc += 100;
+		if (algo->ui_soc > 10000)
+			algo->ui_soc = 10000;
+		if (algo->soc < algo->ui_soc)
+			algo->soc = algo->ui_soc;
+	}
+
+	if (algo->ui_soc >= 10000) {
+		algo->ui_soc = 10000;
+		algo->soc = 10000;
+		algo->fg_c_soc = 10000;
+		algo->fg_c_d0_soc = 10000;
+		algo->fg_c_d0_ocv = SOC_to_OCV_c(gm, 10000);
+		Set_fg_c_d0_by_ocv(gm, algo->fg_c_d0_ocv);
+		fg_adc_reset(gm);
+		algo->prev_car_bat0 = 0;
+		fgr_update_uisoc_ht(gm);
+		fgr_update_uisoc_lt(gm);
+		set_fg_time(gm, 0);
+	} else {
+		set_fg_time(gm, 10);
+	}
+}
+
 void fgr_time_handler(struct mtk_battery *gm)
 {
 	int is_charger_exist = get_charger_exist();
@@ -1611,6 +1699,11 @@ void fgr_time_handler(struct mtk_battery *gm)
 	bm_debug(gm, "[%s][IN] chr:%d, low_tracking:%d ui_soc:%d\n",
 		__func__, is_charger_exist,
 		algo->low_tracking_enable, algo->ui_soc);
+
+	if (algo->ui_soc < 10000 && fgr_is_eoc_full(gm)) {
+		fgr_chr_full_handler(gm);
+		return;
+	}
 
 	if (algo->low_tracking_enable) {
 		if (is_charger_exist)
@@ -1710,6 +1803,10 @@ void do_fg_algo(struct mtk_battery *gm, unsigned int intr_num)
 		fgr_time_handler(gm);
 		fgr_int_end_flow(gm, FG_INTR_FG_TIME);
 		break;
+	case FG_INTR_CHR_FULL:
+		fgr_chr_full_handler(gm);
+		fgr_int_end_flow(gm, FG_INTR_CHR_FULL);
+		break;
 	case FG_INTR_SHUTDOWN:
 		fgr_shutdown_int_handler(gm);
 		fgr_int_end_flow(gm, FG_INTR_SHUTDOWN);
@@ -1802,6 +1899,9 @@ void battery_algo_init(struct mtk_battery *gm)
 			ptable->temperature_tb1);
 		fgr_construct_vboot(gm,
 			ptable->temperature_tb1);
+		gm->algo_qmax = algo->qmax_t_0ma > 0 ? algo->qmax_t_0ma :
+			ptable->fg_profile[gm->battery_id].q_max * 10;
+		gm->aging_factor = algo->aging_factor > 0 ? algo->aging_factor : 10000;
 		fgr_dump_table(gm, ptable->temperature_tb1);
 		fgr_dod_init(gm);
 		fgr_set_int1(gm);

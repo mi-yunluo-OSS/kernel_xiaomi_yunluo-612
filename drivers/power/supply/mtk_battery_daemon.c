@@ -20,7 +20,9 @@
 #if IS_ENABLED(CONFIG_PMIC_LBAT_SERVICE)
 #include <pmic_lbat_service.h>
 #endif
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 #include "hq_chg/common/include/hq_notify.h"
+#endif
 
 static int interpolation(int i1, int b1, int i2, int b2, int i)
 {
@@ -147,6 +149,163 @@ void fg_cmd_check(struct mtk_battery *gm, struct afw_header *msg)
 	}
 }
 
+/* Stock 5.10 MTK GM3.0 fuelgauged (libfgauge_gm30.so) compat shim */
+#define FG_COMPAT_510_DAEMON_CMDS	118
+#define FG_COMPAT_510_KERNEL_CMDS	17
+#define FG_COMPAT_510_CUSTOM_DATA_LEN	776
+#define FG_COMPAT_510_CUSTOM_TABLE_LEN	39020
+#define FG_COMPAT_510_CUSTOM_TOTAL_LEN	(FG_COMPAT_510_CUSTOM_DATA_LEN + \
+					 FG_COMPAT_510_CUSTOM_TABLE_LEN)
+
+static DEFINE_MUTEX(fg_compat_510_lock);
+static char *fg_compat_510_rx_buf;
+
+static inline bool fg_is_compat_510(const struct mtk_battery *gm)
+{
+	return gm->fg_version.daemon_cmds == FG_COMPAT_510_DAEMON_CMDS &&
+	       gm->fg_version.kernel_cmds == FG_COMPAT_510_KERNEL_CMDS &&
+	       gm->fg_version.custom_data_len == FG_COMPAT_510_CUSTOM_DATA_LEN &&
+	       gm->fg_version.custom_table_len == FG_COMPAT_510_CUSTOM_TABLE_LEN;
+}
+
+static void fg_compat_510_pack_cust_data(char *dst,
+	const struct fuel_gauge_custom_data *src)
+{
+	const char *s = (const char *)src;
+	const size_t seg1_len = offsetof(struct fuel_gauge_custom_data, bat_bh_en);
+	const size_t seg2_off = offsetof(struct fuel_gauge_custom_data,
+					 aging_diff_max_threshold);
+	const size_t seg2_len = offsetof(struct fuel_gauge_custom_data,
+					 show_aging_period) - seg2_off;
+	const size_t seg3_off = offsetof(struct fuel_gauge_custom_data,
+					 min_uisoc_at_kpoc);
+	const size_t seg3_len = offsetof(struct fuel_gauge_custom_data,
+					 record_log) + sizeof(src->record_log) - seg3_off;
+	int ver[3] = {
+		FG_COMPAT_510_DAEMON_CMDS,
+		FG_COMPAT_510_CUSTOM_DATA_LEN,
+		FG_COMPAT_510_KERNEL_CMDS,
+	};
+
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_custom_data, bat_bh_en) != 708);
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_custom_data,
+			      aging_diff_max_threshold) != 712);
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_custom_data,
+			      show_aging_period) != 768);
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_custom_data,
+			      min_uisoc_at_kpoc) != 772);
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_custom_data, record_log) +
+		     sizeof(src->record_log) != 784);
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_custom_data, bat_bh_en) +
+		     (offsetof(struct fuel_gauge_custom_data, show_aging_period) -
+		      offsetof(struct fuel_gauge_custom_data, aging_diff_max_threshold)) +
+		     (offsetof(struct fuel_gauge_custom_data, record_log) +
+		      sizeof(src->record_log) -
+		      offsetof(struct fuel_gauge_custom_data, min_uisoc_at_kpoc)) !=
+		     FG_COMPAT_510_CUSTOM_DATA_LEN);
+
+	memcpy(dst, s, seg1_len);
+	memcpy(dst + seg1_len, s + seg2_off, seg2_len);
+	memcpy(dst + seg1_len + seg2_len, s + seg3_off, seg3_len);
+	memcpy(dst, ver, sizeof(ver));
+}
+
+static void fg_compat_510_unpack_cust_data(struct fuel_gauge_custom_data *dst,
+	const char *src)
+{
+	char *d = (char *)dst;
+	const size_t seg1_len = offsetof(struct fuel_gauge_custom_data, bat_bh_en);
+	const size_t seg2_off = offsetof(struct fuel_gauge_custom_data,
+					 aging_diff_max_threshold);
+	const size_t seg2_len = offsetof(struct fuel_gauge_custom_data,
+					 show_aging_period) - seg2_off;
+	const size_t seg3_off = offsetof(struct fuel_gauge_custom_data,
+					 min_uisoc_at_kpoc);
+	const size_t seg3_len = offsetof(struct fuel_gauge_custom_data,
+					 record_log) + sizeof(dst->record_log) - seg3_off;
+
+	memcpy(d, src, seg1_len);
+	memcpy(d + seg2_off, src + seg1_len, seg2_len);
+	memcpy(d + seg3_off, src + seg1_len + seg2_len, seg3_len);
+}
+
+static void fg_compat_510_pack_cust_table(char *dst,
+	const struct fuel_gauge_table_custom_data *src)
+{
+	const size_t tbl_head_len = offsetof(struct fuel_gauge_table,
+					     r_ratio_active_table);
+	const size_t tbl_body_off = offsetof(struct fuel_gauge_table, size);
+	const size_t tbl_body_len = offsetof(struct fuel_gauge_table,
+					     fg_r_profile) - tbl_body_off;
+	const size_t tbl_510_sz = tbl_head_len + tbl_body_len;
+	const size_t tail_off = offsetof(struct fuel_gauge_table_custom_data,
+					 temperature_tb0);
+	const size_t tail_len = sizeof(struct fuel_gauge_table_custom_data) -
+				tail_off;
+	char *p = dst;
+	int i;
+
+	BUILD_BUG_ON(MAX_TABLE != 10);
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_table,
+			      r_ratio_active_table) != 36);
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_table, size) != 44);
+	BUILD_BUG_ON(offsetof(struct fuel_gauge_table, fg_r_profile) -
+		     offsetof(struct fuel_gauge_table, size) != 3224);
+	BUILD_BUG_ON(sizeof(struct fuel_gauge_table_custom_data) -
+		     offsetof(struct fuel_gauge_table_custom_data,
+			      temperature_tb0) != 6416);
+	BUILD_BUG_ON(sizeof(src->active_table_number) +
+		     MAX_TABLE * (offsetof(struct fuel_gauge_table, r_ratio_active_table) +
+				  offsetof(struct fuel_gauge_table, fg_r_profile) -
+				  offsetof(struct fuel_gauge_table, size)) +
+		     (sizeof(struct fuel_gauge_table_custom_data) -
+		      offsetof(struct fuel_gauge_table_custom_data, temperature_tb0)) !=
+		     FG_COMPAT_510_CUSTOM_TABLE_LEN);
+
+	memcpy(p, &src->active_table_number, sizeof(src->active_table_number));
+	p += sizeof(src->active_table_number);
+
+	for (i = 0; i < MAX_TABLE; i++) {
+		const char *entry = (const char *)&src->fg_profile[i];
+
+		memcpy(p, entry, tbl_head_len);
+		memcpy(p + tbl_head_len, entry + tbl_body_off, tbl_body_len);
+		p += tbl_510_sz;
+	}
+
+	memcpy(p, (const char *)src + tail_off, tail_len);
+}
+
+static void fg_compat_510_unpack_cust_table(
+	struct fuel_gauge_table_custom_data *dst, const char *src)
+{
+	const size_t tbl_head_len = offsetof(struct fuel_gauge_table,
+					     r_ratio_active_table);
+	const size_t tbl_body_off = offsetof(struct fuel_gauge_table, size);
+	const size_t tbl_body_len = offsetof(struct fuel_gauge_table,
+					     fg_r_profile) - tbl_body_off;
+	const size_t tbl_510_sz = tbl_head_len + tbl_body_len;
+	const size_t tail_off = offsetof(struct fuel_gauge_table_custom_data,
+					 temperature_tb0);
+	const size_t tail_len = sizeof(struct fuel_gauge_table_custom_data) -
+				tail_off;
+	const char *p = src;
+	int i;
+
+	memcpy(&dst->active_table_number, p, sizeof(dst->active_table_number));
+	p += sizeof(dst->active_table_number);
+
+	for (i = 0; i < MAX_TABLE; i++) {
+		char *entry = (char *)&dst->fg_profile[i];
+
+		memcpy(entry, p, tbl_head_len);
+		memcpy(entry + tbl_body_off, p + tbl_head_len, tbl_body_len);
+		p += tbl_510_sz;
+	}
+
+	memcpy((char *)dst + tail_off, p, tail_len);
+}
+
 void fg_daemon_send_data(struct mtk_battery *gm,
 	int cmd, char *rcv, char *ret, int hash)
 {
@@ -246,7 +405,47 @@ void fg_daemon_send_data(struct mtk_battery *gm,
 		{
 			char *ptr;
 
-			if (sizeof(struct fgd_cmd_param_t_custom)
+			if (fg_is_compat_510(gm) &&
+			    prcv->total_size == FG_COMPAT_510_CUSTOM_TOTAL_LEN) {
+				if (prcv->idx > FG_COMPAT_510_CUSTOM_TOTAL_LEN ||
+				    prcv->size > FG_COMPAT_510_CUSTOM_TOTAL_LEN - prcv->idx ||
+				    prcv->size > sizeof(prcv->input)) {
+					bm_err(gm, "compat_510 send custom table bad range size:%u idx:%u\n",
+						prcv->size, prcv->idx);
+					return;
+				}
+				mutex_lock(&fg_compat_510_lock);
+				if (prcv->idx == 0) {
+					if (!fg_compat_510_rx_buf)
+						fg_compat_510_rx_buf =
+							vzalloc(FG_COMPAT_510_CUSTOM_TOTAL_LEN);
+					else
+						memset(fg_compat_510_rx_buf, 0,
+						       FG_COMPAT_510_CUSTOM_TOTAL_LEN);
+				}
+				if (!fg_compat_510_rx_buf) {
+					mutex_unlock(&fg_compat_510_lock);
+					bm_err(gm, "compat_510 send custom table staging buf unavailable\n");
+					return;
+				}
+				memcpy(&fg_compat_510_rx_buf[prcv->idx],
+				       prcv->input, prcv->size);
+				if (prcv->idx + prcv->size ==
+				    FG_COMPAT_510_CUSTOM_TOTAL_LEN) {
+					fg_compat_510_unpack_cust_data(
+						&gm->fg_data.fg_cust_data,
+						fg_compat_510_rx_buf);
+					fg_compat_510_unpack_cust_table(
+						&gm->fg_data.fg_table_cust_data,
+						fg_compat_510_rx_buf +
+						FG_COMPAT_510_CUSTOM_DATA_LEN);
+					vfree(fg_compat_510_rx_buf);
+					fg_compat_510_rx_buf = NULL;
+					bm_debug(gm, "compat_510 SEND_CUSTOM_TABLE unpacked (%u B)\n",
+						prcv->total_size);
+				}
+				mutex_unlock(&fg_compat_510_lock);
+			} else if (sizeof(struct fgd_cmd_param_t_custom)
 				!= prcv->total_size) {
 				bm_err(gm, "%s size is different %d %d hash:%d\n",
 				__func__,
@@ -323,16 +522,26 @@ void fg_daemon_send_data(struct mtk_battery *gm,
 					gm->fg_version.custom_table_len !=
 						sizeof(struct fuel_gauge_table_custom_data)) {
 
-					gm->algo.active = true;
-					battery_algo_init(gm);
-					bm_err(gm, "[%s]: %d %d,%d %d,%d %zu,%d %zu, enable Kernel mode Gauge\n",
-						__func__,
-						gm->fg_version.daemon_cmds, FG_DAEMON_CMD_FROM_USER_NUMBER,
-						gm->fg_version.kernel_cmds, FG_KERNEL_CMD_FROM_USER_NUMBER,
-						gm->fg_version.custom_data_len,
-						sizeof(struct fuel_gauge_custom_data),
-						gm->fg_version.custom_table_len,
-						sizeof(struct fuel_gauge_table_custom_data));
+					if (fg_is_compat_510(gm)) {
+						gm->algo.active = false;
+						bm_err(gm, "[%s]: 5.10 fuelgauged compat mode active (d:%d k:%d cd:%d ct:%d)\n",
+							__func__,
+							gm->fg_version.daemon_cmds,
+							gm->fg_version.kernel_cmds,
+							gm->fg_version.custom_data_len,
+							gm->fg_version.custom_table_len);
+					} else {
+						gm->algo.active = true;
+						battery_algo_init(gm);
+						bm_err(gm, "[%s]: %d %d,%d %d,%d %zu,%d %zu, enable Kernel mode Gauge\n",
+							__func__,
+							gm->fg_version.daemon_cmds, FG_DAEMON_CMD_FROM_USER_NUMBER,
+							gm->fg_version.kernel_cmds, FG_KERNEL_CMD_FROM_USER_NUMBER,
+							gm->fg_version.custom_data_len,
+							sizeof(struct fuel_gauge_custom_data),
+							gm->fg_version.custom_table_len,
+							sizeof(struct fuel_gauge_table_custom_data));
+					}
 				}
 			}
 		}
@@ -386,6 +595,26 @@ void fg_daemon_get_data(struct mtk_battery *gm, int cmd,
 	{
 		char *ptr;
 
+		if (fg_is_compat_510(gm) &&
+		    prcv->total_size == FG_COMPAT_510_CUSTOM_DATA_LEN) {
+			char *buf;
+
+			if (prcv->idx > FG_COMPAT_510_CUSTOM_DATA_LEN ||
+			    prcv->size > FG_COMPAT_510_CUSTOM_DATA_LEN - prcv->idx ||
+			    prcv->size > sizeof(pret->input)) {
+				bm_err(gm, "compat_510 get custom setting bad range idx:%u size:%u\n",
+					prcv->idx, prcv->size);
+				return;
+			}
+			buf = kmalloc(FG_COMPAT_510_CUSTOM_DATA_LEN, GFP_KERNEL);
+			if (!buf)
+				return;
+			fg_compat_510_pack_cust_data(buf, &gm->fg_cust_data);
+			memcpy(pret->input, &buf[prcv->idx], pret->size);
+			kfree(buf);
+			break;
+		}
+
 		if (prcv->idx + prcv->size >
 			sizeof(struct fuel_gauge_custom_data)) {
 			bm_err(gm, "%s size is different %d %d %d\n",
@@ -423,6 +652,26 @@ void fg_daemon_get_data(struct mtk_battery *gm, int cmd,
 	case FG_DAEMON_CMD_GET_CUSTOM_TABLE:
 		{
 			char *ptr;
+
+			if (fg_is_compat_510(gm) &&
+			    prcv->total_size == FG_COMPAT_510_CUSTOM_TABLE_LEN) {
+				char *buf;
+
+				if (prcv->idx > FG_COMPAT_510_CUSTOM_TABLE_LEN ||
+				    prcv->size > FG_COMPAT_510_CUSTOM_TABLE_LEN - prcv->idx ||
+				    prcv->size > sizeof(pret->input)) {
+					bm_err(gm, "compat_510 get custom table bad range idx:%u size:%u\n",
+						prcv->idx, prcv->size);
+					return;
+				}
+				buf = vzalloc(FG_COMPAT_510_CUSTOM_TABLE_LEN);
+				if (!buf)
+					return;
+				fg_compat_510_pack_cust_table(buf, &gm->fg_table_cust_data);
+				memcpy(pret->input, &buf[prcv->idx], pret->size);
+				vfree(buf);
+				break;
+			}
 
 			if (prcv->idx + prcv->size >
 				sizeof(struct fuel_gauge_table_custom_data)) {
@@ -2105,7 +2354,9 @@ static ssize_t RSOC_show(
 {
 	struct mtk_battery *gm;
 	int rsoc;
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 	int fake_rsoc;
+#endif
 	gm = get_mtk_battery();
 	if (gm == NULL) {
 		bm_err(gm, "%s: can not get gm!\n", __func__);
@@ -2113,6 +2364,7 @@ static ssize_t RSOC_show(
 		return snprintf(buf, PAGE_SIZE, "%d\n", rsoc);
 	}
 	rsoc = gm->soc;
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 	fake_rsoc = gm->rsoc / 100;
 	if (rsoc < 0) {
 		rsoc = 0;
@@ -2128,6 +2380,10 @@ static ssize_t RSOC_show(
 	bm_err(gm, "%s: gm_soc=%d gm_rsoc=%d ui_rsoc=%d fake_rsoc=%d\n",
 			__func__,
 			gm->soc, gm->rsoc, rsoc, fake_rsoc);
+#else
+	if (rsoc < 0)
+		rsoc = 0;
+#endif
 	return snprintf(buf, PAGE_SIZE, "%d\n", rsoc);
 }
 /* O6 code for Charger bring up by shaowen at 2025.7.2 end */
@@ -2972,10 +3228,11 @@ static ssize_t BAT_HEALTH_store(
 static ssize_t ui_soh_show(
 	struct device *dev, struct device_attribute *attr, char *buf)
 {
-	struct mtk_battery *gm = get_mtk_battery();
-	struct auth_device *auth_dev;
 	u8 ui_soh_data[11] = {0};
 	int ret = 0;
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
+	struct mtk_battery *gm = get_mtk_battery();
+	struct auth_device *auth_dev;
 
 	auth_dev = get_batt_auth_by_name("secret_ic");
 	if (!auth_dev) {
@@ -2991,6 +3248,7 @@ static ssize_t ui_soh_show(
 		memcpy(gm->last_ui_soh_data, ui_soh_data, 11);
 
 out:
+#endif
 	ret = snprintf(buf, PAGE_SIZE, "%d %d %d %d %d %d %d %d %d %d %d\n",
 		ui_soh_data[0], ui_soh_data[1], ui_soh_data[2], ui_soh_data[3],
 		ui_soh_data[4], ui_soh_data[5], ui_soh_data[6], ui_soh_data[7],
@@ -3005,6 +3263,7 @@ static ssize_t ui_soh_store(
 	struct device *dev, struct device_attribute *attr,
 	const char *buf, size_t size)
 {
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 	struct auth_device *auth_dev;
 
 	char t_data[70] = {0};
@@ -3047,6 +3306,9 @@ static ssize_t ui_soh_store(
 
 	pr_err("%s: ui_soh = %d\n", __func__, ui_soh);
 	return size;
+#else
+	return size;
+#endif
 }
 #endif
 
@@ -4737,7 +4999,9 @@ static void mtk_battery_daemon_handler(struct mtk_battery *gm, void *nl_data,
 			gm->aging_factor = gm->fake_aging_factor;
 		pr_err("FG_DAEMON_CMD_SET_AGING_FACTOR %d\n",
 		gm->aging_factor);
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 		hq_fg_notifier_call_chain(FG_DAEMON_CMD_SET_AGING_FACTOR, &int_value);
+#endif
 	}
 	break;
 	case FG_DAEMON_CMD_SET_SHOW_AGING_FACTOR:
@@ -4762,7 +5026,9 @@ static void mtk_battery_daemon_handler(struct mtk_battery *gm, void *nl_data,
 		gm->bat_cycle = int_value;
 		pr_err("FG_DAEMON_CMD_SET_BAT_CYCLES %d\n",
 		gm->bat_cycle);
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 		hq_fg_notifier_call_chain(FG_DAEMON_CMD_SET_BAT_CYCLES, &int_value);
+#endif
 	}
 	break;
 	case FG_DAEMON_CMD_SET_NCAR:
@@ -5013,15 +5279,15 @@ unsigned int TempConverBattThermistor(struct mtk_battery *gm, int temp)
 	ptable = gm->tmp_table;
 
 
-	if (temp >= ptable[20].BatteryTemp) {
-		TBatt_R_Value = ptable[20].TemperatureR;
+	if (temp >= ptable[26].BatteryTemp) {
+		TBatt_R_Value = ptable[26].TemperatureR;
 	} else if (temp <= ptable[0].BatteryTemp) {
 		TBatt_R_Value = ptable[0].TemperatureR;
 	} else {
 		RES1 = ptable[0].TemperatureR;
 		TMP1 = ptable[0].BatteryTemp;
 
-		for (i = 0; i <= 20; i++) {
+		for (i = 0; i <= 26; i++) {
 			if (temp <= ptable[i].BatteryTemp) {
 				RES2 = ptable[i].TemperatureR;
 				TMP2 = ptable[i].BatteryTemp;
@@ -5774,6 +6040,18 @@ int wakeup_fg_daemon(struct mtk_battery *gm, unsigned int flow_state, int cmd, i
 	char intr_name[MAX_FG_INTR_NAME_LEN];
 	struct afw_header *fgd_msg;
 	int size = AFW_MSG_HEADER_LEN + sizeof(flow_state);
+
+	if (fg_is_compat_510(gm)) {
+		if (cmd >= FG_COMPAT_510_KERNEL_CMDS) {
+			bm_debug(gm, "[%s] compat_510 drop unsupported cmd:%d\n",
+				__func__, cmd);
+			return 0;
+		}
+		flow_state &= ~(FG_INTR_BAT_PLUGIN | FG_INTR_LAST_MODE |
+				FG_INTR_DYNAMIC);
+		if (flow_state == 0 && cmd == FG_KERNEL_CMD_NO_ACTION)
+			return 0;
+	}
 
 	if (size > (PAGE_SIZE << 1))
 		fgd_msg = vmalloc(size);

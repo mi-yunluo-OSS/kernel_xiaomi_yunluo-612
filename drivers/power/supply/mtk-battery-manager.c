@@ -109,9 +109,11 @@ static int shutdown_event_handler(struct mtk_battery *gm)
 	struct battery_shutdown_unit *sdu = &gm->bm->sdc.bat[gm->id];
 
 	/* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 start */
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 	gm->charger = charger_find_dev_by_name("primary_chg");
 	if (!gm->charger)
 		pr_debug("failed to master charge device\n");
+#endif
 	/* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 end */
 
 	tmp_duraction.tv_sec = 0;
@@ -149,9 +151,11 @@ static int shutdown_event_handler(struct mtk_battery *gm)
 			if (is_single && tmp_duraction.tv_sec >= SHUTDOWN_TIME) {
 				pr_debug("soc zero notify zero percent after %d\n", (int)tmp_duraction.tv_sec);
 				/* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 start */
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 				//disable otg before shutdown
 				if (gm->charger != NULL)
 					charger_set_otg(gm->charger, false);
+#endif
 				/* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 end */
 				return next_waketime(polling);
 			}
@@ -177,9 +181,11 @@ static int shutdown_event_handler(struct mtk_battery *gm)
 			if (is_single && tmp_duraction.tv_sec >= SHUTDOWN_TIME) {
 				pr_debug("uisoc one notify zero percent after %d\n", (int)tmp_duraction.tv_sec);
 				/* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 start */
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 				//disable otg before shutdown
 				if (gm->charger != NULL)
 					charger_set_otg(gm->charger, false);
+#endif
 				/* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 end */
 				return next_waketime(polling);
 			}
@@ -281,9 +287,11 @@ static int shutdown_event_handler(struct mtk_battery *gm)
 					pr_debug("low bat zero percent, over %d second\n",
 						SHUTDOWN_TIME);
 					/* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 start */
+#if IS_ENABLED(CONFIG_HUAQIN_CHARGER_CLASS)
 					//disable otg before shutdown
 					if (gm->charger != NULL)
 						charger_set_otg(gm->charger, false);
+#endif
 					/* O6 code for HQFEAT-113939 by shaowen at 2025/06/28 end */
 					return next_waketime(polling);
 				}
@@ -1300,6 +1308,8 @@ static int bs_psy_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
 		if (IS_ERR_OR_NULL(bs_data->chg_psy)) {
 			bs_data->chg_psy = power_supply_get_by_name("charger");
+			if (IS_ERR_OR_NULL(bs_data->chg_psy))
+				bs_data->chg_psy = power_supply_get_by_name("primary_chg");
 			pr_err("%s retry to get chg_psy\n", __func__);
 		}
 		if (IS_ERR_OR_NULL(bs_data->chg_psy)) {
@@ -1383,9 +1393,12 @@ static void mtk_battery_external_power_changed(struct power_supply *psy)
 
 	if (IS_ERR_OR_NULL(chg_psy)) {
 		chg_psy = power_supply_get_by_name("charger");
+		if (IS_ERR_OR_NULL(chg_psy))
+			chg_psy = power_supply_get_by_name("primary_chg");
 		pr_err("%s retry to get chg_psy\n", __func__);
 		bs_data->chg_psy = chg_psy;
-	} else {
+	}
+	if (!IS_ERR_OR_NULL(chg_psy)) {
 		ret |= power_supply_get_property(chg_psy,
 			POWER_SUPPLY_PROP_ONLINE, &online);
 
@@ -1609,6 +1622,7 @@ static void mtk_battery_manager_handler(struct mtk_battery_manager *bm, void *nl
 	struct afw_header *msg;
 	struct mtk_battery *gm;
 	bool send = true;
+	unsigned char id;
 
 	if (bm == NULL) {
 		bm = get_mtk_battery_manager();
@@ -1628,9 +1642,13 @@ static void mtk_battery_manager_handler(struct mtk_battery_manager *bm, void *nl
 
 	//msleep(3000);
 	//mdelay(3000);
-	if (msg->instance_id == 0)
+	/* Legacy (pre-AFW) fuelgauged puts its u32 nl_cmd where instance_id
+	 * sits; with a single gauge there is only gm1, so ignore the byte.
+	 */
+	id = bm->gm_no == 1 ? 0 : msg->instance_id;
+	if (id == 0)
 		gm = bm->gm1;
-	else if (msg->instance_id == 1)
+	else if (id == 1)
 		gm = bm->gm2;
 	else {
 		pr_err("[%s] can not find gm, id:%d cmd:%d\n", __func__, msg->instance_id, msg->cmd);
@@ -1648,7 +1666,7 @@ static void mtk_battery_manager_handler(struct mtk_battery_manager *bm, void *nl
 	}
 	break;
 	case AFW_CMD_SET_PID:
-	//case FG_DAEMON_CMD_SET_DAEMON_PID:
+	case FG_DAEMON_CMD_SET_DAEMON_PID: /* legacy fuelgauged handshake */
 	{
 		unsigned int ino = bm->gm_no;
 
@@ -1675,20 +1693,23 @@ static void mtk_battery_manager_handler(struct mtk_battery_manager *bm, void *nl
 			else
 				gm->fg_cust_data.dod_init_sel = 0;
 		}
-		ret_msg->data_len += sizeof(ino);
-		memcpy(ret_msg->data, &ino, sizeof(ino));
+		/* legacy daemon expects an empty reply */
+		if (msg->cmd == AFW_CMD_SET_PID) {
+			ret_msg->data_len += sizeof(ino);
+			memcpy(ret_msg->data, &ino, sizeof(ino));
+		}
 	}
 	break;
 	default:
 	{
-		if (msg->instance_id == 0) {
+		if (id == 0) {
 			if (bm->gm1 != NULL && bm->gm1->netlink_handler != NULL) {
 				bm->gm1->netlink_handler(bm->gm1, nl_data, ret_msg);
 			} else {
 				pr_err("[%s]gm1 netlink_handler is NULL\n", __func__);
 				send = false;
 			}
-		} else if (msg->instance_id == 1) {
+		} else if (id == 1) {
 			if (bm->gm2 != NULL && bm->gm2->netlink_handler != NULL) {
 				bm->gm2->netlink_handler(bm->gm2, nl_data, ret_msg);
 			} else {
@@ -1926,6 +1947,8 @@ static int mtk_bm_probe(struct platform_device *pdev)
 	kthread_run(battery_manager_routine_thread, bm, "battery_manager_thread");
 
 	bm->bs_data.chg_psy = power_supply_get_by_name("charger");
+	if (IS_ERR_OR_NULL(bm->bs_data.chg_psy))
+		bm->bs_data.chg_psy = power_supply_get_by_name("primary_chg");
 	if (IS_ERR_OR_NULL(bm->bs_data.chg_psy))
 		pr_err("[%s]Fail to get chg_psy!\n", __func__);
 

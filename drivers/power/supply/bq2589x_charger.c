@@ -211,7 +211,17 @@ static int bq2589x_disable_otg(struct bq2589x *bq)
 				   BQ2589X_OTG_CONFIG_MASK, val);
 }
 
-static int bq2589x_disable_hvdcp(struct bq2589x *bq)
+static int bq2589x_enable_hvdcp(struct bq2589x *bq)
+{
+	int ret;
+	u8 val = BQ2589X_HVDCP_ENABLE << BQ2589X_HVDCPEN_SHIFT;
+
+	ret = bq2589x_update_bits(bq, BQ2589X_REG_02,
+				BQ2589X_HVDCPEN_MASK, val);
+	return ret;
+}
+
+static int __maybe_unused bq2589x_disable_hvdcp(struct bq2589x *bq)
 {
 	int ret;
 	u8 val = BQ2589X_HVDCP_DISABLE << BQ2589X_HVDCPEN_SHIFT;
@@ -497,7 +507,9 @@ int bq2589x_set_input_volt_limit(struct bq2589x *bq, int volt)
 	val = (volt - BQ2589X_VINDPM_BASE) / BQ2589X_VINDPM_LSB;
 
 	return bq2589x_update_bits(bq, BQ2589X_REG_0D,
-						BQ2589X_VINDPM_MASK, val << BQ2589X_VINDPM_SHIFT);
+						BQ2589X_FORCE_VINDPM_MASK | BQ2589X_VINDPM_MASK,
+						(BQ2589X_FORCE_VINDPM_ENABLE << BQ2589X_FORCE_VINDPM_SHIFT) |
+						(val << BQ2589X_VINDPM_SHIFT));
 }
 
 int bq2589x_set_input_current_limit(struct bq2589x *bq, int curr)
@@ -1014,6 +1026,14 @@ static struct bq2589x_platform_data *bq2589x_parse_dt(struct device_node *np,
 	if (gpio_direction_output(bq->otg_ocflag_pin, 0))
 		pr_info("otg_ocflag_pin gpio_direction_output reset_pin failed\n");
 
+	bq->switch_sel_en_gpio = of_get_named_gpio(np, "switch_sel_en_gpio", 0);
+	if (gpio_is_valid(bq->switch_sel_en_gpio)) {
+		if (gpio_request(bq->switch_sel_en_gpio, "switch_sel_en_gpio"))
+			pr_info("request switch_sel_en_gpio failed\n");
+		else if (gpio_direction_output(bq->switch_sel_en_gpio, 0))
+			pr_info("switch_sel_en_gpio direction_output failed\n");
+	}
+
 	return pdata;
 }
 
@@ -1087,6 +1107,8 @@ int bq2589x_get_usb_type(struct bq2589x *bq, int *type)
 		bq->psy_desc.type = POWER_SUPPLY_TYPE_USB;
 		usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		pr_info("BQ2589X charger type: UNKNOW\n");
+		if (gpio_is_valid(bq->switch_sel_en_gpio))
+			gpio_set_value(bq->switch_sel_en_gpio, 0);
 		Charger_Detect_Release();
 		pr_info("Charger_Detect_Release\n");
 		break;
@@ -1094,6 +1116,8 @@ int bq2589x_get_usb_type(struct bq2589x *bq, int *type)
 		bq->psy_desc.type = POWER_SUPPLY_TYPE_USB;
 		usb_type = POWER_SUPPLY_USB_TYPE_SDP;
 		pr_info("BQ2589X charger type: SDP\n");
+		if (gpio_is_valid(bq->switch_sel_en_gpio))
+			gpio_set_value(bq->switch_sel_en_gpio, 0);
 		if (prev_pg)
 			Charger_Detect_Release();
 		break;
@@ -1101,6 +1125,8 @@ int bq2589x_get_usb_type(struct bq2589x *bq, int *type)
 		bq->psy_desc.type = POWER_SUPPLY_TYPE_USB_CDP;
 		usb_type = POWER_SUPPLY_USB_TYPE_CDP;
 		pr_info("BQ2589X charger type: CDP\n");
+		if (gpio_is_valid(bq->switch_sel_en_gpio))
+			gpio_set_value(bq->switch_sel_en_gpio, 0);
 		if (prev_pg)
 			Charger_Detect_Release();
 		break;
@@ -1116,7 +1142,7 @@ int bq2589x_get_usb_type(struct bq2589x *bq, int *type)
 	break;
 	case BQ2589X_VBUS_TYPE_UNKNOWN:
 		bq->psy_desc.type = POWER_SUPPLY_TYPE_USB;//float
-		usb_type = POWER_SUPPLY_USB_TYPE_SDP;
+		usb_type = POWER_SUPPLY_USB_TYPE_DCP;
 		pr_info("BQ2589X charger type: UNKNOW\n");
 		if (prev_pg)
 			Charger_Detect_Release();
@@ -1169,6 +1195,7 @@ static void bq2589x_read_byte_work(struct work_struct *work)
 	u32 vbus = 0;
 
 	struct bq2589x *bq = container_of(work, struct bq2589x, read_byte_work.work);
+	static int detect_retry;
 
 	prev_pg = bq->power_good;
 	if (bq->part_no == pn_data[PN_SC89890H]) {
@@ -1197,8 +1224,18 @@ static void bq2589x_read_byte_work(struct work_struct *work)
 		&& (bq->part_no != pn_data[PN_SC89890H]))
 		bq->power_good = 1;
 
-	if (!prev_pg && bq->power_good)
+	if (!prev_pg && bq->power_good) {
+		detect_retry = 0;
+		if (gpio_is_valid(bq->switch_sel_en_gpio))
+			gpio_set_value(bq->switch_sel_en_gpio, 1);
+		bq2589x_adc_start(bq, false);
 		bq2589x_set_input_current_limit(bq, 400);
+		bq2589x_enable_charger(bq);
+	} else if (!bq->power_good) {
+		detect_retry = 0;
+		if (gpio_is_valid(bq->switch_sel_en_gpio))
+			gpio_set_value(bq->switch_sel_en_gpio, 0);
+	}
 #if 0
 	/*Tulip code for TULIP-137 by wangtao53 at 20220531 start*/
 	if (bq->part_no == pn_data[PN_SC89890H]) {
@@ -1244,6 +1281,27 @@ static void bq2589x_read_byte_work(struct work_struct *work)
 
 	bq2589x_dump_regs(bq);
 	ret = bq2589x_get_usb_type(bq, &bq->psy_usb_type);
+	if (bq->power_good && bq->psy_usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN) {
+		if (detect_retry < 5) {
+			detect_retry++;
+			if (detect_retry == 2)
+				bq2589x_force_dpdm(bq);
+			schedule_delayed_work(&bq->read_byte_work, msecs_to_jiffies(1000));
+		} else {
+			bq->psy_desc.type = POWER_SUPPLY_TYPE_USB;
+			bq->psy_usb_type = POWER_SUPPLY_USB_TYPE_DCP;
+		}
+	} else if (bq->power_good && bq->psy_desc.type == POWER_SUPPLY_TYPE_USB_DCP &&
+		   detect_retry < 3) {
+		detect_retry++;
+		schedule_delayed_work(&bq->read_byte_work, msecs_to_jiffies(2000));
+	}
+	if (bq->power_good && bq->psy_desc.type == POWER_SUPPLY_TYPE_USB_PD) {
+		bq2589x_set_input_volt_limit(bq, 4600);
+		bq2589x_set_input_current_limit(bq, 2000);
+		bq2589x_set_chargecurrent(bq, 3600);
+		bq2589x_enable_charger(bq);
+	}
 	power_supply_changed(bq->psy);
 	pr_info("%s, power_good(%d), prev_pg(%d), vbus(%d), type(%d)\n",
 		__func__, bq->power_good, prev_pg, vbus, bq->psy_usb_type);
@@ -1281,7 +1339,7 @@ static int bq2589x_register_interrupt(struct bq2589x *bq)
 			ret, bq->client->irq);
 	}
 
-	enable_irq_wake(bq->irq);
+	enable_irq_wake(bq->client->irq);
 
 	return 0;
 }
@@ -1296,18 +1354,26 @@ static int bq2589x_init_device(struct bq2589x *bq)
 
 	bq2589x_disable_watchdog_timer(bq);
 
-	if (bq->part_no == pn_data[PN_SC89890H]) {
-		bq2589x_update_bits(bq, BQ2589X_REG_00, BQ2589X_ENILIM_MASK,
-				BQ2589X_ENILIM_DISABLE << BQ2589X_ENILIM_SHIFT);
-	} else {
+	bq2589x_update_bits(bq, BQ2589X_REG_00, BQ2589X_ENILIM_MASK,
+			BQ2589X_ENILIM_DISABLE << BQ2589X_ENILIM_SHIFT);
+	/* IR compensation matching stock yunluo: 40 mOhm / 64 mV clamp */
+	bq2589x_update_bits(bq, BQ2589X_REG_08,
+			BQ2589X_BAT_COMP_MASK | BQ2589X_VCLAMP_MASK,
+			(2 << BQ2589X_BAT_COMP_SHIFT) | (2 << BQ2589X_VCLAMP_SHIFT));
+	bq2589x_update_bits(bq, BQ2589X_REG_06, BQ2589X_VRECHG_MASK,
+			BQ2589X_VRECHG_100MV << BQ2589X_VRECHG_SHIFT);
+	ret = bq2589x_set_input_icoen(bq);
+	if (ret < 0)
+		pr_info("Failed to disable ICO, ret = %d\n", ret);
+	if (bq->part_no != pn_data[PN_SC89890H]) {
 		ret = bq2589x_disable_12V(bq);
 		if (ret)
 			pr_info("Failed to disable 12V,open 9V, ret = %d\n", ret);
 	}
 	if (bq->part_no == pn_data[PN_SC89890H]) {
-		ret = bq2589x_disable_hvdcp(bq);
+		ret = bq2589x_enable_hvdcp(bq);
 	} else {
-		ret = bq2589x_disable_hvdcp(bq);
+		ret = bq2589x_enable_hvdcp(bq);
 	}
 	bq2589x_adc_stop(bq);
 	bq2589x_dump_regs(bq);
@@ -1483,6 +1549,8 @@ static int bq2589x_plug_in(struct charger_device *chg_dev)
 
 	if (!bq->bat_psy) {
 		bq->bat_psy = power_supply_get_by_name("battery");
+		if (!bq->bat_psy)
+			bq->bat_psy = power_supply_get_by_name("bms");
 	}
 
 	if (bq->bat_psy) {
@@ -1517,6 +1585,8 @@ static int bq2589x_plug_out(struct charger_device *chg_dev)
 
 	if (!bq->bat_psy) {
 		bq->bat_psy = power_supply_get_by_name("battery");
+		if (!bq->bat_psy)
+			bq->bat_psy = power_supply_get_by_name("bms");
 	}
 
 	if (bq->bat_psy) {
@@ -1640,10 +1710,18 @@ static int bq2589x_get_ivl(struct charger_device *chgdev, u32 *volt)
 static int bq2589x_set_icl(struct charger_device *chg_dev, u32 curr)
 {
 	struct bq2589x *bq = dev_get_drvdata(&chg_dev->dev);
+	u32 prev = 0, now = 0;
+	int ret;
 
 	pr_info("indpm curr = %d\n", curr);
-
-	return bq2589x_set_input_current_limit(bq, curr / 1000);
+	bq2589x_get_input_current_limit(bq, &prev);
+	ret = bq2589x_set_input_current_limit(bq, curr / 1000);
+	if (!ret && bq->psy) {
+		bq2589x_get_input_current_limit(bq, &now);
+		if (now != prev)
+			power_supply_changed(bq->psy);
+	}
+	return ret;
 }
 
 static int bq2589x_get_icl(struct charger_device *chg_dev, u32 *curr)
@@ -1655,7 +1733,11 @@ static int bq2589x_get_icl(struct charger_device *chg_dev, u32 *curr)
 
 static int bq2589x_get_vbus(struct charger_device *chgdev, u32 *vbus)
 {
-	struct bq2589x *bq = dev_get_drvdata(&chgdev->dev);
+	struct bq2589x *bq;
+
+	if (!chgdev)
+		return -ENODEV;
+	bq = dev_get_drvdata(&chgdev->dev);
 
 	return bq2589x_adc_read_vbus_volt(bq, vbus);
 }
@@ -1665,6 +1747,13 @@ static int bq2589x_get_ibus(struct charger_device *chgdev, u32 *ibus)
 	struct bq2589x *bq = dev_get_drvdata(&chgdev->dev);
 
 	return bq2589x_adc_read_charge_current(bq, ibus);
+}
+
+static int bq2589x_get_ibat(struct charger_device *chgdev, u32 *ibat)
+{
+	struct bq2589x *bq = dev_get_drvdata(&chgdev->dev);
+
+	return bq2589x_adc_read_charge_current(bq, ibat);
 }
 
 static int bq2589x_kick_wdt(struct charger_device *chg_dev)
@@ -1947,16 +2036,18 @@ static int bq2589x_chg_get_property(struct power_supply *psy,
 			val->strval = "Silergy";
 		break;
 	case POWER_SUPPLY_PROP_ONLINE:
-		bq2589x_update_bits(bq, BQ2589X_REG_02, BQ2589X_CONV_RATE_MASK,
-					0 << BQ2589X_CONV_RATE_SHIFT);
+		if (bq->power_good) {
+			bq2589x_adc_start(bq, false);
+		} else {
+			bq2589x_update_bits(bq, BQ2589X_REG_02, BQ2589X_CONV_RATE_MASK,
+						0 << BQ2589X_CONV_RATE_SHIFT);
 
-		bq2589x_update_bits(bq, BQ2589X_REG_02, BQ2589X_CONV_START_MASK,
-					1 << BQ2589X_CONV_START_SHIFT);
+			bq2589x_update_bits(bq, BQ2589X_REG_02, BQ2589X_CONV_START_MASK,
+						1 << BQ2589X_CONV_START_SHIFT);
+		}
 		if ((bq->part_no != pn_data[PN_SC89890H])) {
-			bq2589x_get_vbus(bq->chg_dev, &vbus);
+			bq2589x_adc_read_vbus_volt(bq, &vbus);
 			if (!bq->power_good && vbus < BQ2589X_VBUS_UVLO)
-				val->intval = 0;
-			else if (vbus < BQ2589X_VBUS_UVLO)
 				val->intval = 0;
 			else if (!mt_usb_is_device())
 				val->intval = 0;
@@ -1974,7 +2065,9 @@ static int bq2589x_chg_get_property(struct power_supply *psy,
 		ret = bq2589x_get_charge_stat(bq, &_val);
 		if (ret < 0)
 			break;
-		if (vbus_volt > 2700 && bq->power_good) {
+		if (_val == POWER_SUPPLY_STATUS_FULL) {
+			val->intval = POWER_SUPPLY_STATUS_FULL;
+		} else if (vbus_volt > 2700000 && bq->power_good) {
 			val->intval = POWER_SUPPLY_STATUS_CHARGING;
 			if (force_discharging_flag == true) {
 				val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
@@ -2023,14 +2116,30 @@ static int bq2589x_chg_get_property(struct power_supply *psy,
 			val->intval = 500000;
 		else if ((bq->psy_desc.type == POWER_SUPPLY_TYPE_USB)
 			|| (bq->psy_desc.type == POWER_SUPPLY_TYPE_USB_CDP)
-			|| thub_plug_flag)
-			val->intval = 500000;
-		else
-			val->intval = 2000000;
+			|| thub_plug_flag) {
+			if (!thub_plug_flag &&
+			    (bq->psy_desc.type == POWER_SUPPLY_TYPE_USB_CDP ||
+			     bq->psy_usb_type == POWER_SUPPLY_USB_TYPE_DCP)) {
+				data = 0;
+				if (!bq2589x_get_input_current_limit(bq, &data) && data > 500000)
+					val->intval = data;
+				else
+					val->intval = 500000;
+			} else {
+				val->intval = 500000;
+			}
+		}
+		else {
+			data = 0;
+			if (!bq2589x_get_input_current_limit(bq, &data) && data > 2000000)
+				val->intval = data;
+			else
+				val->intval = 2000000;
+		}
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
-		if (bq->psy_desc.type == POWER_SUPPLY_TYPE_USB)
-			val->intval = 5000000;
+		if (bq->psy_desc.type == POWER_SUPPLY_TYPE_USB_PD)
+			val->intval = 9000000;
 		else
 			val->intval = 5000000;
 		break;
@@ -2038,7 +2147,7 @@ static int bq2589x_chg_get_property(struct power_supply *psy,
 		val->intval = bq->psy_desc.type;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
-		bq2589x_get_vbus(bq->chg_dev, &(val->intval));
+		bq2589x_adc_read_vbus_volt(bq, &(val->intval));
 		break;
 	default:
 		ret = -EINVAL;
@@ -2057,9 +2166,10 @@ static int bq2589x_chg_set_property(struct power_supply *psy,
 	pr_info("psp=%d\n", psp);
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
-		bq2589x_force_dpdm(bq);
-		pr_info("%s: val->intval = %d\n", __func__, val->intval);
-		if (!(val->intval)) {
+		pr_info("%s: val->intval = %d, pg = %d\n", __func__, val->intval, bq->power_good);
+		if (val->intval && !bq->power_good)
+			bq2589x_force_dpdm(bq);
+		else if (!(val->intval)) {
 			pr_info("Trigger dpdm to disconnect adb\n");
 			Charger_Detect_Init();
 		}
@@ -2165,6 +2275,7 @@ static const struct regulator_desc bq2589x_otg_rdesc = {
 
 static char *bq2589x_psy_supplied_to[] = {
 	"battery",
+	"bms",
 	"mtk-master-charger",
 };
 
@@ -2173,7 +2284,8 @@ static const struct power_supply_desc bq2589x_psy_desc = {
 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
 				  BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 				  BIT(POWER_SUPPLY_USB_TYPE_CDP) |
-				  BIT(POWER_SUPPLY_USB_TYPE_DCP),
+				  BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+				  BIT(POWER_SUPPLY_USB_TYPE_PD),
 	.properties = bq2589x_chg_psy_properties,
 	.num_properties = ARRAY_SIZE(bq2589x_chg_psy_properties),
 	.property_is_writeable = bq2589x_chg_property_is_writeable,
@@ -2225,7 +2337,7 @@ static struct charger_ops bq2589x_chg_ops = {
 	.get_vbus_adc = bq2589x_get_vbus,
 //	.get_vbus_state = bq2589x_get_state,
 	.get_ibus_adc = bq2589x_get_ibus,
-	.get_ibat_adc = NULL,
+	.get_ibat_adc = bq2589x_get_ibat,
 	.get_tchg_adc = NULL,
 	.get_zcv = NULL,
 	/* charing termination */
@@ -2341,12 +2453,6 @@ static int bq2589x_charger_probe(struct i2c_client *client)
 		return -EINVAL;
 	}
 
-		ret = bq2589x_chg_init_psy(bq);
-	if (ret < 0) {
-		pr_info("failed to init power supply\n");
-		return -EINVAL;
-	}
-
 	ret = bq2589x_init_device(bq);
 	if (ret) {
 		pr_info("Failed to init device\n");
@@ -2355,21 +2461,32 @@ static int bq2589x_charger_probe(struct i2c_client *client)
 
 	pinctrl = devm_pinctrl_get(bq->dev);
 	if (IS_ERR(pinctrl)) {
-		ret = PTR_ERR(pinctrl);
-		pr_info( "failed to get pinctrl, ret=%d\n", ret);
+		pr_info("pinctrl not available (optional), ret=%ld\n", PTR_ERR(pinctrl));
+	} else {
+		pinctrl_state = pinctrl_lookup_state(pinctrl, "test");
+		if (IS_ERR(pinctrl_state)) {
+			pr_info("Failed to lookup pinctrl state (optional)\n");
+		} else {
+			ret = pinctrl_select_state(pinctrl, pinctrl_state);
+			if (ret)
+				pr_info("Failed to select pinctrl state, ret=%d\n", ret);
+		}
+	}
+
+	bq->chg_dev = charger_device_register(bq->chg_dev_name,
+						  &client->dev, bq,
+						  &bq2589x_chg_ops,
+						  &bq2589x_chg_props);
+	if (IS_ERR_OR_NULL(bq->chg_dev)) {
+		ret = IS_ERR(bq->chg_dev) ? PTR_ERR(bq->chg_dev) : -ENODEV;
+		dev_err(bq->dev, "failed to register chg_dev. err: %d\n", ret);
 		return ret;
 	}
 
-	pinctrl_state = pinctrl_lookup_state(pinctrl, "test");
-	if (IS_ERR(pinctrl_state)) {
-		pr_info( "Failed to lookup pinctrl state\n");
-		return PTR_ERR(pinctrl_state);
-	}
-
-	ret = pinctrl_select_state(pinctrl, pinctrl_state);
-	if (ret) {
-		pr_info("Failed to select pinctrl state\n");
-		return ret;
+	ret = bq2589x_chg_init_psy(bq);
+	if (ret < 0) {
+		pr_info("failed to init power supply\n");
+		return -EINVAL;
 	}
 
 	bq2589x_register_interrupt(bq);
@@ -2377,16 +2494,6 @@ static int bq2589x_charger_probe(struct i2c_client *client)
 	INIT_DELAYED_WORK(&bq->read_byte_work, bq2589x_read_byte_work);
 	schedule_delayed_work(&bq->read_byte_work, msecs_to_jiffies(0));
 	//bq2589x_force_dpdm(bq);
-
-	bq->chg_dev = charger_device_register(bq->chg_dev_name,
-						  &client->dev, bq,
-						  &bq2589x_chg_ops,
-						  &bq2589x_chg_props);
-	if (IS_ERR_OR_NULL(bq->chg_dev)) {
-		dev_err(bq->dev, "failed to register chg_dev. err: %d\n", ret);
-		ret = PTR_ERR(bq->chg_dev);
-		return ret;
-	}
 
 	ret = sysfs_create_group(&bq->dev->kobj, &bq2589x_attr_group);
 	if (ret)

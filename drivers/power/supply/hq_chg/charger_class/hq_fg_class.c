@@ -73,7 +73,6 @@ int fuel_gauge_set_soh(struct fuel_gauge_dev *fuel_gauge, int value)
 	return fuel_gauge->ops->set_soh(fuel_gauge, value);
 }
 EXPORT_SYMBOL(fuel_gauge_set_soh);
-#endif
 
 int fuel_gauge_set_fake_soh(struct fuel_gauge_dev *fuel_gauge, int value)
 {
@@ -84,6 +83,7 @@ int fuel_gauge_set_fake_soh(struct fuel_gauge_dev *fuel_gauge, int value)
 	return fuel_gauge->ops->set_fake_soh(fuel_gauge, value);
 }
 EXPORT_SYMBOL(fuel_gauge_set_fake_soh);
+#endif
 
 int fuel_gauge_get_c_car(struct fuel_gauge_dev *fuel_gauge)
 {

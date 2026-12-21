@@ -109,12 +109,20 @@ static bool is_typec_adapter(struct mtk_charger *info)
 	int rp;
 	int cap_type;
 
+	if (!info->adapter_dev[PD]) {
+		info->adapter_dev[PD] = get_adapter_by_name("pd_adapter");
+		if (!info->adapter_dev[PD])
+			return false;
+	}
+
 	rp = adapter_dev_get_property(info->adapter_dev[PD], TYPEC_RP_LEVEL);
 	cap_type = adapter_dev_get_property(info->adapter_dev[PD], CAP_TYPE);
-	if (cap_type == TA_DETECT_FAIL &&
-			rp != 500 &&
-			info->chr_type != POWER_SUPPLY_TYPE_USB &&
-			info->chr_type != POWER_SUPPLY_TYPE_USB_CDP)
+	if ((cap_type == TA_DETECT_FAIL || cap_type == MTK_CAP_TYPE_UNKNOWN) &&
+			(rp == 1500 || rp == 3000) &&
+			!(info->chr_type == POWER_SUPPLY_TYPE_USB &&
+			  info->usb_type == POWER_SUPPLY_USB_TYPE_SDP) &&
+			info->chr_type != POWER_SUPPLY_TYPE_USB_CDP &&
+			info->chr_type != POWER_SUPPLY_TYPE_USB_PD)
 		return true;
 
 	return false;
@@ -220,13 +228,16 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 				pdata->input_current_limit;
 			pdata2->charging_current_limit = 2000000;
 		}
+	} else if (info->chr_type == POWER_SUPPLY_TYPE_USB_PD) {
+		/* HVDCP 9V fast charging (18W: 9V/2A -> up to 3.6A battery charge current) */
+		pdata->input_current_limit = 2000000;
+		pdata->charging_current_limit = 3600000;
+		is_basic = true;
 	} else if (info->chr_type == POWER_SUPPLY_TYPE_USB &&
 	    info->usb_type == POWER_SUPPLY_USB_TYPE_DCP) {
 		/* NONSTANDARD_CHARGER */
-		pdata->input_current_limit =
-			info->data.usb_charger_current;
-		pdata->charging_current_limit =
-			info->data.usb_charger_current;
+		pdata->input_current_limit = 1000000;
+		pdata->charging_current_limit = 1000000;
 		is_basic = true;
 	} else {
 		/*chr_type && usb_type cannot match above, set 500mA*/

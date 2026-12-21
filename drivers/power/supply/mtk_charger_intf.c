@@ -73,6 +73,8 @@ int get_uisoc(struct mtk_charger *info)
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s retry to get bat_psy\n", __func__);
 		bat_psy = power_supply_get_by_name("battery");
+		if (bat_psy == NULL || IS_ERR(bat_psy))
+			bat_psy = power_supply_get_by_name("bms");
 		info->bat_manager_psy = bat_psy;
 	}
 
@@ -351,6 +353,8 @@ bool is_battery_exist(struct mtk_charger *info)
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s retry to get bat_psy\n", __func__);
 		bat_psy = power_supply_get_by_name("battery");
+		if (bat_psy == NULL || IS_ERR(bat_psy))
+			bat_psy = power_supply_get_by_name("bms");
 		info->bat_psy = bat_psy;
 	}
 

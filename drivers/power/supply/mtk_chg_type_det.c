@@ -112,6 +112,7 @@ skip:
 static void handle_pd_rdy_attach(struct mtk_ctd_info *mci, int idx,
 				 struct tcp_notify *noti)
 {
+#if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
 	int attach = 0, watt = 0;
 	bool usb_comm = false;
 	struct tcpm_remote_power_cap cap;
@@ -138,6 +139,7 @@ static void handle_pd_rdy_attach(struct mtk_ctd_info *mci, int idx,
 		attach = watt >= FAST_CHG_WATT ? ATTACH_TYPE_PD_DCP :
 						 ATTACH_TYPE_PD_NONSTD;
 	handle_typec_pd_attach(mci, idx, attach);
+#endif
 }
 
 static void handle_audio_attach(struct mtk_ctd_info *mci, int idx,
@@ -315,19 +317,29 @@ static int mtk_ctd_probe(struct platform_device *pdev)
 		}
 #endif /* CONFIG_MTK_CHARGER */
 
-		ret = snprintf(name, sizeof(name), "bc12-sel-port%d", i);
-		if (ret >= sizeof(name))
-			dev_notice(mci->dev, "bc12-sel name is truncated\n");
+		if (i == 0 && !of_property_read_u32(np, "bc12_sel", &mci->bc12_sel[i])) {
+			dev_info(mci->dev, "Use dtbo bc12_sel=%d\n", mci->bc12_sel[i]);
+		} else {
+			ret = snprintf(name, sizeof(name), "bc12-sel-port%d", i);
+			if (ret >= sizeof(name))
+				dev_notice(mci->dev, "bc12-sel name is truncated\n");
 
-		ret = of_property_read_u32(np, name, &mci->bc12_sel[i]);
-		if (ret < 0) {
-			dev_notice(mci->dev, "Failed to read %s property(%d)\n",
-					     name, ret);
-			mci->bc12_sel[i] = MTK_CTD_BY_SUBPMIC;
+			ret = of_property_read_u32(np, name, &mci->bc12_sel[i]);
+			if (ret < 0) {
+				dev_notice(mci->dev, "Failed to read %s property(%d)\n",
+						     name, ret);
+				mci->bc12_sel[i] = MTK_CTD_BY_SUBPMIC;
+			}
 		}
 
 		if (mci->bc12_sel[i] == MTK_CTD_BY_SUBPMIC_PWR_RDY)
 			goto skip_get_psy;
+
+		if (i == 0) {
+			mci->bc12_psy[i] = devm_power_supply_get_by_phandle(mci->dev, "bc12");
+			if (!IS_ERR_OR_NULL(mci->bc12_psy[i]))
+				goto skip_get_psy;
+		}
 
 		ret = snprintf(name, sizeof(name), "bc12-psy-port%d", i);
 		if (ret >= sizeof(name))
@@ -335,6 +347,8 @@ static int mtk_ctd_probe(struct platform_device *pdev)
 
 		mci->bc12_psy[i] = devm_power_supply_get_by_phandle(mci->dev,
 								    name);
+		if (IS_ERR_OR_NULL(mci->bc12_psy[i]) && i == 0)
+			mci->bc12_psy[i] = power_supply_get_by_name("primary_chg");
 		if (IS_ERR_OR_NULL(mci->bc12_psy[i])) {
 			dev_notice(mci->dev, "Failed to get %s\n", name);
 			ret = -ENODEV;

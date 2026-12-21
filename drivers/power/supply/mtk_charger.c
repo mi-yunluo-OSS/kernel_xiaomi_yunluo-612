@@ -268,6 +268,8 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 		chr_err("use default V_CHARGER_MAX:%d\n", V_CHARGER_MAX);
 		info->data.max_charger_voltage = V_CHARGER_MAX;
 	}
+	if (info->data.max_charger_voltage < 10500000)
+		info->data.max_charger_voltage = 10500000;
 	info->data.max_charger_voltage_setting = info->data.max_charger_voltage;
 
 	if (of_property_read_u32(np, "vbus_sw_ovp_voltage", &val) >= 0)
@@ -545,7 +547,7 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 
 	if (of_property_read_u32(np, "ac_charger_current", &val) >= 0)
 		info->data.ac_charger_current = val;
-	if (of_property_read_u32(np, "ac-charger-current", &val) >= 0)
+	else if (of_property_read_u32(np, "ac-charger-current", &val) >= 0)
 		info->data.ac_charger_current = val;
 	else {
 		chr_err("use default AC_CHARGER_CURRENT:%d\n",
@@ -1554,6 +1556,8 @@ static ssize_t mtk_chg_set_cv_write(struct file *file,
 			chr_info("%s: adjust charge voltage = %dV\n", __func__, cv);
 		}
 		psy = power_supply_get_by_name("battery");
+		if (psy == NULL)
+			psy = power_supply_get_by_name("bms");
 		if (!IS_ERR_OR_NULL(psy)) {
 			dynamic_cv.intval = info->data.battery_cv;
 			ret = power_supply_set_property(psy,
@@ -2995,6 +2999,7 @@ static int mtk_charger_plug_out(struct mtk_charger *info)
 	charger_dev_set_input_current(info->chg1_dev, 100000);
 	charger_dev_set_mivr(info->chg1_dev, info->data.min_charger_voltage);
 	charger_dev_plug_out(info->chg1_dev);
+	disable_hw_ovp(info, 1);
 	mtk_charger_force_disable_power_path(info, CHG1_SETTING, true);
 
 	if (info->enable_vbat_mon)
@@ -3042,6 +3047,8 @@ static int mtk_charger_plug_in(struct mtk_charger *info,
 	info->sc.disable_in_this_plug = false;
 
 	charger_dev_plug_in(info->chg1_dev);
+	if (chr_type == POWER_SUPPLY_TYPE_USB_PD)
+		disable_hw_ovp(info, 0);
 	mtk_charger_force_disable_power_path(info, CHG1_SETTING, false);
 
 	return 0;
@@ -3050,8 +3057,10 @@ static int mtk_charger_plug_in(struct mtk_charger *info,
 static bool mtk_is_charger_on(struct mtk_charger *info)
 {
 	int chr_type;
+	int usb_type;
 
 	chr_type = get_charger_type(info);
+	usb_type = get_usb_type(info);
 	if (chr_type == POWER_SUPPLY_TYPE_UNKNOWN) {
 		if (info->chr_type != POWER_SUPPLY_TYPE_UNKNOWN) {
 			mtk_charger_plug_out(info);
@@ -3060,7 +3069,7 @@ static bool mtk_is_charger_on(struct mtk_charger *info)
 			mutex_unlock(&info->cable_out_lock);
 		}
 	} else {
-		if (info->chr_type != chr_type)
+		if (info->chr_type != chr_type || info->usb_type != usb_type)
 			mtk_charger_plug_in(info, chr_type);
 
 		if (info->cable_out_cnt > 0) {
